@@ -128,7 +128,6 @@
       height: auto;
     }
 
-    /* 切り抜き枠オーバーレイ */
     .crop-box {
       position: absolute;
       border: 2px solid var(--accent);
@@ -137,7 +136,6 @@
       touch-action: none;
     }
 
-    /* 三分割グリッド */
     .crop-box::before,
     .crop-box::after {
       content: "";
@@ -332,7 +330,7 @@
 <body>
   <header>
     <h1>動画アスペクト比クロッパー</h1>
-    <p>動画を指定のアスペクト比で切り抜き、そのままブラウザ上で保存できます（サーバー送信なし）</p>
+    <p>元のFPSを維持したまま指定のアスペクト比で切り抜き・保存できます（サーバー送信なし）</p>
   </header>
 
   <main class="container">
@@ -382,7 +380,7 @@
 
         <div class="control-card">
           <h2>切り抜き情報 & 出力</h2>
-          <div class="info-text" id="cropInfo">元サイズ: - × - / 切り抜き: - × -</div>
+          <div class="info-text" id="cropInfo">元サイズ: - × - / FPS: 計測中 / 切り抜き: - × -</div>
           <div class="actions-row">
             <button type="button" id="centerBtn">中央に配置</button>
             <button type="button" id="maxFitBtn">最大サイズ</button>
@@ -414,7 +412,6 @@
     const uploadArea = document.getElementById("uploadArea");
     const fileInput = document.getElementById("fileInput");
     const workspace = document.getElementById("workspace");
-    const videoContainer = document.getElementById("videoContainer");
     const video = document.getElementById("video");
     const cropBox = document.getElementById("cropBox");
     const resizeHandle = document.getElementById("resizeHandle");
@@ -444,16 +441,33 @@
     const workCanvas = document.getElementById("workCanvas");
     const ctx = workCanvas.getContext("2d");
 
-    // 状態管理（表示座標ベース）
-    let currentRatio = 16 / 9; // null の場合は自由比率
+    let currentRatio = 16 / 9;
     let crop = { x: 0, y: 0, w: 100, h: 100 };
     let displayRect = { w: 1, h: 1 };
+    let detectedFps = null; // 推定FPS（未確定時はnull）
     let isExporting = false;
     let cancelRequested = false;
     let mediaRecorder = null;
     let animationFrameId = null;
+    let rvfcHandle = null;
     let currentObjectUrl = null;
     let outputObjectUrl = null;
+
+    const COMMON_FPS = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 144, 240];
+
+    function snapToCommonFps(rawFps) {
+      if (!isFinite(rawFps) || rawFps < 5 || rawFps > 300) return 60;
+      let best = rawFps;
+      let minDiff = Infinity;
+      for (const candidate of COMMON_FPS) {
+        const diff = Math.abs(rawFps - candidate);
+        if (diff < minDiff && diff <= 1.2) {
+          minDiff = diff;
+          best = candidate;
+        }
+      }
+      return Number(best.toFixed(3));
+    }
 
     function formatTime(sec) {
       if (!isFinite(sec)) return "0:00";
@@ -470,8 +484,9 @@
       const ry = Math.round(crop.y * scaleY);
       const rw = Math.max(2, Math.round(crop.w * scaleX));
       const rh = Math.max(2, Math.round(crop.h * scaleY));
+      const fpsText = detectedFps ? `${detectedFps}fps` : "60fps(推定前)";
       cropInfo.textContent =
-        `元サイズ: ${video.videoWidth} × ${video.videoHeight} / 切り抜き: ${rw} × ${rh} (位置: ${rx}, ${ry})`;
+        `元サイズ: ${video.videoWidth} × ${video.videoHeight} / FPS: ${fpsText} / 切り抜き: ${rw} × ${rh} (位置: ${rx}, ${ry})`;
     }
 
     function renderCropBox() {
@@ -537,11 +552,65 @@
       }
     }
 
+    // 再生中に requestVideoFrameCallback から実測FPSを推定
+    function measureFpsDuringPlayback(targetMs = 900) {
+      return new Promise((resolve) => {
+        if (typeof video.requestVideoFrameCallback !== "function") {
+          resolve(detectedFps || 60);
+          return;
+        }
+
+        const deltas = [];
+        let lastMediaTime = null;
+        let startWall = null;
+        let done = false;
+        let handle = null;
+
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (handle !== null && typeof video.cancelVideoFrameCallback === "function") {
+            video.cancelVideoFrameCallback(handle);
+          }
+          if (deltas.length >= 3) {
+            deltas.sort((a, b) => a - b);
+            const medianDelta = deltas[Math.floor(deltas.length / 2)];
+            const fps = snapToCommonFps(1 / medianDelta);
+            detectedFps = fps;
+            updateCropInfo();
+            resolve(fps);
+          } else {
+            resolve(detectedFps || 60);
+          }
+        };
+
+        const onFrame = (now, metadata) => {
+          if (done) return;
+          if (startWall === null) startWall = now;
+          if (lastMediaTime !== null) {
+            const dt = metadata.mediaTime - lastMediaTime;
+            if (dt > 0.001 && dt < 0.5) deltas.push(dt);
+          }
+          lastMediaTime = metadata.mediaTime;
+
+          if (now - startWall >= targetMs || deltas.length >= 30) {
+            finish();
+          } else {
+            handle = video.requestVideoFrameCallback(onFrame);
+          }
+        };
+
+        handle = video.requestVideoFrameCallback(onFrame);
+        setTimeout(finish, targetMs + 600);
+      });
+    }
+
     function loadVideoFile(file) {
       if (!file || !file.type.startsWith("video/")) return;
       if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = URL.createObjectURL(file);
 
+      detectedFps = null;
       video.src = currentObjectUrl;
       video.load();
       uploadArea.style.display = "none";
@@ -561,7 +630,6 @@
       fileInput.click();
     });
 
-    // ドラッグ＆ドロップ
     uploadArea.addEventListener("dragover", (e) => {
       e.preventDefault();
       uploadArea.classList.add("dragover");
@@ -591,11 +659,13 @@
       }
     });
 
-    // 再生コントロール
-    playPauseBtn.addEventListener("click", () => {
+    playPauseBtn.addEventListener("click", async () => {
       if (isExporting) return;
       if (video.paused) {
-        video.play();
+        await video.play();
+        if (!detectedFps) {
+          measureFpsDuringPlayback(800);
+        }
       } else {
         video.pause();
       }
@@ -619,7 +689,6 @@
       video.currentTime = parseFloat(seekBar.value);
     });
 
-    // アスペクト比ボタン
     ratioButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         ratioButtons.forEach((b) => b.classList.remove("active"));
@@ -657,8 +726,7 @@
       fitCropToRatio(currentRatio);
     });
 
-    // クロップ枠のドラッグ移動・リサイズ
-    let dragMode = null; // "move" | "resize"
+    let dragMode = null;
     let startPointer = { x: 0, y: 0 };
     let startCrop = { x: 0, y: 0, w: 0, h: 0 };
 
@@ -715,7 +783,6 @@
       dragMode = null;
     });
 
-    // 書き出し（MediaRecorder）
     function pickMimeType() {
       const candidates = [
         "video/webm;codecs=vp9,opus",
@@ -723,6 +790,14 @@
         "video/webm"
       ];
       return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    function cleanupExportLoops() {
+      cancelAnimationFrame(animationFrameId);
+      if (rvfcHandle !== null && typeof video.cancelVideoFrameCallback === "function") {
+        video.cancelVideoFrameCallback(rvfcHandle);
+        rvfcHandle = null;
+      }
     }
 
     exportBtn.addEventListener("click", async () => {
@@ -735,7 +810,7 @@
       progressWrap.style.display = "block";
       progressBar.style.width = "0%";
       outputPreview.style.display = "none";
-      statusText.textContent = "書き出し中... 動画の長さと同じ時間だけかかります（タブを閉じないでください）";
+      statusText.textContent = "FPSを確認し、書き出しを開始しています...";
 
       video.pause();
       video.currentTime = 0;
@@ -758,9 +833,13 @@
       workCanvas.width = sw;
       workCanvas.height = sh;
 
-      const canvasStream = workCanvas.captureStream(30);
+      const supportsRvfc = typeof video.requestVideoFrameCallback === "function";
+      const targetFps = detectedFps || 60;
+      const canvasStream = supportsRvfc
+        ? workCanvas.captureStream(0)
+        : workCanvas.captureStream(targetFps);
+      const videoTrack = canvasStream.getVideoTracks()[0];
 
-      // 元動画の音声トラックがあれば追加
       let sourceStream = null;
       if (video.captureStream) {
         sourceStream = video.captureStream();
@@ -769,14 +848,17 @@
       }
 
       if (sourceStream) {
-        const audioTracks = sourceStream.getAudioTracks();
-        audioTracks.forEach((track) => canvasStream.addTrack(track));
+        sourceStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
       }
 
       const mimeType = pickMimeType();
       const chunks = [];
+      // 解像度とFPSに応じたビットレート目安（60fps超でブロックノイズを抑える）
+      const pixelRate = sw * sh * targetFps;
+      const videoBitsPerSecond = Math.min(35_000_000, Math.max(6_000_000, Math.round(pixelRate * 0.14)));
+
       mediaRecorder = mimeType
-        ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 6_000_000 })
+        ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond })
         : new MediaRecorder(canvasStream);
 
       mediaRecorder.ondataavailable = (e) => {
@@ -784,7 +866,7 @@
       };
 
       mediaRecorder.onstop = () => {
-        cancelAnimationFrame(animationFrameId);
+        cleanupExportLoops();
         isExporting = false;
         exportBtn.disabled = false;
         cancelExportBtn.style.display = "none";
@@ -801,29 +883,25 @@
 
         resultVideo.src = outputObjectUrl;
         downloadLink.href = outputObjectUrl;
-        downloadLink.download = `cropped-${sw}x${sh}.webm`;
+        downloadLink.download = `cropped-${sw}x${sh}-${targetFps}fps.webm`;
         outputPreview.style.display = "flex";
         progressBar.style.width = "100%";
-        statusText.textContent = `完了しました！（${sw} × ${sh}）`;
+        statusText.textContent = `完了しました！（${sw} × ${sh} / 目標 ${targetFps}fps）`;
       };
 
-      function drawFrame() {
-        if (cancelRequested) {
-          video.pause();
-          if (mediaRecorder && mediaRecorder.state !== "inactive") {
-            mediaRecorder.stop();
-          }
-          return;
-        }
+      const frameIntervals = [];
+      let prevMediaTime = null;
+
+      const drawCurrentCrop = () => {
         ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+        if (videoTrack && typeof videoTrack.requestFrame === "function") {
+          videoTrack.requestFrame();
+        }
         if (video.duration > 0) {
           const pct = Math.min(100, (video.currentTime / video.duration) * 100);
           progressBar.style.width = `${pct}%`;
         }
-        if (!video.ended && !video.paused) {
-          animationFrameId = requestAnimationFrame(drawFrame);
-        }
-      }
+      };
 
       video.onended = () => {
         if (mediaRecorder && mediaRecorder.state !== "inactive") {
@@ -831,13 +909,41 @@
         }
       };
 
-      mediaRecorder.start();
+      mediaRecorder.start(250);
       await video.play();
-      drawFrame();
+      statusText.textContent = `書き出し中...（基準 ${targetFps}fps / タブを閉じないでください）`;
+
+      if (supportsRvfc) {
+        const onVideoFrame = (now, metadata) => {
+          if (cancelRequested || video.ended || video.paused) return;
+          if (prevMediaTime !== null) {
+            const dt = metadata.mediaTime - prevMediaTime;
+            if (dt > 0.001 && dt < 0.5) frameIntervals.push(dt);
+            if (frameIntervals.length >= 6) {
+              const sorted = [...frameIntervals].sort((a, b) => a - b);
+              const medianDt = sorted[Math.floor(sorted.length / 2)];
+              detectedFps = snapToCommonFps(1 / medianDt);
+              updateCropInfo();
+            }
+          }
+          prevMediaTime = metadata.mediaTime;
+          drawCurrentCrop();
+          rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
+        };
+        rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
+      } else {
+        const drawFallback = () => {
+          if (cancelRequested || video.ended || video.paused) return;
+          drawCurrentCrop();
+          animationFrameId = requestAnimationFrame(drawFallback);
+        };
+        drawFallback();
+      }
     });
 
     cancelExportBtn.addEventListener("click", () => {
       cancelRequested = true;
+      cleanupExportLoops();
       video.pause();
       if (mediaRecorder && mediaRecorder.state !== "inactive") {
         mediaRecorder.stop();
