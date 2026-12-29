@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>動画アスペクト比クロッパー（全コマ抽出・FPS固定）</title>
+  <title>動画アスペクト比クロッパー（省メモリ・FPS固定）</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -17,11 +17,7 @@
       --border: #334155;
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -34,21 +30,9 @@
       padding: 20px 16px 40px;
     }
 
-    header {
-      text-align: center;
-      margin-bottom: 20px;
-    }
-
-    header h1 {
-      font-size: 1.45rem;
-      font-weight: 700;
-      margin-bottom: 6px;
-    }
-
-    header p {
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
+    header { text-align: center; margin-bottom: 20px; }
+    header h1 { font-size: 1.45rem; font-weight: 700; margin-bottom: 6px; }
+    header p { color: var(--muted); font-size: 0.9rem; }
 
     .container {
       width: 100%;
@@ -71,33 +55,15 @@
       cursor: pointer;
       transition: border-color 0.2s, background-color 0.2s;
     }
-
-    .upload-area:hover,
-    .upload-area.dragover {
+    .upload-area:hover, .upload-area.dragover {
       border-color: var(--accent);
       background-color: rgba(56, 189, 248, 0.08);
     }
+    .upload-area input { display: none; }
+    .upload-area .icon { font-size: 2rem; margin-bottom: 8px; }
+    .upload-area p { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
 
-    .upload-area input {
-      display: none;
-    }
-
-    .upload-area .icon {
-      font-size: 2rem;
-      margin-bottom: 8px;
-    }
-
-    .upload-area p {
-      color: var(--muted);
-      font-size: 0.9rem;
-      margin-top: 4px;
-    }
-
-    .workspace {
-      display: none;
-      flex-direction: column;
-      gap: 18px;
-    }
+    .workspace { display: none; flex-direction: column; gap: 18px; }
 
     .stage-wrapper {
       position: relative;
@@ -114,19 +80,8 @@
       touch-action: none;
     }
 
-    .video-container {
-      position: relative;
-      display: inline-block;
-      line-height: 0;
-    }
-
-    video {
-      display: block;
-      max-width: 100%;
-      max-height: 65vh;
-      width: auto;
-      height: auto;
-    }
+    .video-container { position: relative; display: inline-block; line-height: 0; }
+    video { display: block; max-width: 100%; max-height: 65vh; width: auto; height: auto; }
 
     .crop-box {
       position: absolute;
@@ -135,7 +90,6 @@
       cursor: move;
       touch-action: none;
     }
-
     .crop-box::before {
       content: "";
       position: absolute;
@@ -145,7 +99,6 @@
         linear-gradient(to right, rgba(255,255,255,0.25) 1px, transparent 1px) 33.33% 0 / 33.33% 100% no-repeat,
         linear-gradient(to bottom, rgba(255,255,255,0.25) 1px, transparent 1px) 0 33.33% / 100% 33.33% no-repeat;
     }
-
     .resize-handle {
       position: absolute;
       width: 16px;
@@ -174,18 +127,9 @@
       flex-direction: column;
       gap: 10px;
     }
+    .control-card h2 { font-size: 0.9rem; color: var(--muted); font-weight: 600; }
 
-    .control-card h2 {
-      font-size: 0.9rem;
-      color: var(--muted);
-      font-weight: 600;
-    }
-
-    .ratio-buttons {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
+    .ratio-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
     button {
       background: var(--panel-hover);
@@ -196,50 +140,16 @@
       font-size: 0.85rem;
       font-weight: 600;
       cursor: pointer;
-      transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
     }
+    button:hover:not(:disabled) { background: #475569; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--accent); }
+    button.primary { background: var(--accent); color: #0f172a; }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger { background: var(--danger); color: #fff; }
 
-    button:hover:not(:disabled) {
-      background: #475569;
-    }
-
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    button.active {
-      background: rgba(56, 189, 248, 0.2);
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    button.primary {
-      background: var(--accent);
-      color: #0f172a;
-    }
-
-    button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-    }
-
-    button.danger {
-      background: var(--danger);
-      color: #fff;
-    }
-
-    .inline-inputs {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .inline-inputs label {
-      font-size: 0.85rem;
-      color: var(--muted);
-    }
-
+    .inline-inputs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .inline-inputs label { font-size: 0.85rem; color: var(--muted); }
     .inline-inputs input {
       width: 72px;
       background: var(--bg);
@@ -250,24 +160,9 @@
       font-size: 0.85rem;
     }
 
-    .info-text {
-      font-size: 0.85rem;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    .playback-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .playback-row input[type="range"] {
-      flex: 1;
-      min-width: 120px;
-      accent-color: var(--accent);
-    }
+    .info-text { font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
+    .playback-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .playback-row input[type="range"] { flex: 1; min-width: 120px; accent-color: var(--accent); }
 
     .progress-bar-wrap {
       width: 100%;
@@ -277,19 +172,8 @@
       overflow: hidden;
       display: none;
     }
-
-    .progress-bar {
-      height: 100%;
-      width: 0%;
-      background: var(--accent);
-      transition: width 0.08s linear;
-    }
-
-    .status {
-      font-size: 0.85rem;
-      color: var(--accent);
-      min-height: 1.2em;
-    }
+    .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
+    .status { font-size: 0.85rem; color: var(--accent); min-height: 1.2em; }
 
     .output-preview {
       display: none;
@@ -298,19 +182,8 @@
       padding-top: 10px;
       border-top: 1px solid var(--border);
     }
-
-    .output-preview video {
-      max-height: 360px;
-      border-radius: 8px;
-      background: #000;
-    }
-
-    .actions-row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      align-items: center;
-    }
+    .output-preview video { max-height: 360px; border-radius: 8px; background: #000; }
+    .actions-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
     a.download-link {
       display: inline-block;
@@ -322,16 +195,13 @@
       padding: 9px 16px;
       border-radius: 8px;
     }
-
-    a.download-link:hover {
-      background: #16a34a;
-    }
+    a.download-link:hover { background: #16a34a; }
   </style>
 </head>
 <body>
   <header>
-    <h1>動画アスペクト比クロッパー（全コマ抽出方式）</h1>
-    <p>全コマを抽出してから正確なFPS間隔で動画化するため、元の長さがズレません</p>
+    <h1>動画アスペクト比クロッパー（省メモリ・FPS固定）</h1>
+    <p>フレームを溜め込まず逐次エンコードするため、メモリ不足を防ぎつつ元の長さを維持します</p>
   </header>
 
   <main class="container">
@@ -384,7 +254,8 @@
           <div class="inline-inputs">
             <label for="fpsInput">出力FPS</label>
             <input type="number" id="fpsInput" min="1" max="240" step="0.001" value="60" />
-            <button type="button" id="autoFpsBtn">自動計測</button>
+            <label for="scaleInput">出力倍率</label>
+            <input type="number" id="scaleInput" min="0.1" max="1" step="0.1" value="1" />
           </div>
           <div class="info-text" id="cropInfo">元サイズ: - × - / 切り抜き: - × -</div>
           <div class="actions-row">
@@ -392,7 +263,7 @@
             <button type="button" id="maxFitBtn">最大サイズ</button>
           </div>
           <div class="actions-row">
-            <button type="button" id="exportBtn" class="primary">全コマ抽出して書き出し（無音）</button>
+            <button type="button" id="exportBtn" class="primary">省メモリ書き出し（無音）</button>
             <button type="button" id="cancelExportBtn" class="danger" style="display:none;">中止</button>
           </div>
           <div class="progress-bar-wrap" id="progressWrap">
@@ -433,7 +304,7 @@
     const applyCustomRatio = document.getElementById("applyCustomRatio");
 
     const fpsInput = document.getElementById("fpsInput");
-    const autoFpsBtn = document.getElementById("autoFpsBtn");
+    const scaleInput = document.getElementById("scaleInput");
     const cropInfo = document.getElementById("cropInfo");
     const centerBtn = document.getElementById("centerBtn");
     const maxFitBtn = document.getElementById("maxFitBtn");
@@ -447,32 +318,15 @@
     const resultVideo = document.getElementById("resultVideo");
     const downloadLink = document.getElementById("downloadLink");
     const workCanvas = document.getElementById("workCanvas");
-    const ctx = workCanvas.getContext("2d");
+    const ctx = workCanvas.getContext("2d", { willReadFrequently: false });
 
     let currentRatio = 16 / 9;
     let crop = { x: 0, y: 0, w: 100, h: 100 };
     let displayRect = { w: 1, h: 1 };
     let isExporting = false;
     let cancelRequested = false;
-    let mediaRecorder = null;
     let currentObjectUrl = null;
     let outputObjectUrl = null;
-
-    const COMMON_FPS = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 144, 240];
-
-    function snapToCommonFps(rawFps) {
-      if (!isFinite(rawFps) || rawFps < 1 || rawFps > 300) return 60;
-      let best = rawFps;
-      let minDiff = Infinity;
-      for (const candidate of COMMON_FPS) {
-        const diff = Math.abs(rawFps - candidate);
-        if (diff < minDiff && diff <= 1.5) {
-          minDiff = diff;
-          best = candidate;
-        }
-      }
-      return Number(best.toFixed(3));
-    }
 
     function formatTime(sec) {
       if (!isFinite(sec)) return "0:00";
@@ -486,18 +340,27 @@
       return isFinite(v) && v >= 1 ? v : 60;
     }
 
+    function getScale() {
+      const v = parseFloat(scaleInput.value);
+      return isFinite(v) && v > 0 ? Math.min(1, v) : 1;
+    }
+
+    function even(n) {
+      return Math.max(2, Math.round(n / 2) * 2);
+    }
+
     function updateCropInfo() {
       if (!video.videoWidth || !displayRect.w) return;
       const scaleX = video.videoWidth / displayRect.w;
       const scaleY = video.videoHeight / displayRect.h;
-      const rx = Math.round(crop.x * scaleX);
-      const ry = Math.round(crop.y * scaleY);
-      const rw = Math.max(2, Math.round(crop.w * scaleX));
-      const rh = Math.max(2, Math.round(crop.h * scaleY));
+      const rw = even(crop.w * scaleX);
+      const rh = even(crop.h * scaleY);
+      const outW = even(rw * getScale());
+      const outH = even(rh * getScale());
       const fps = getTargetFps();
       const totalFrames = video.duration ? Math.ceil(video.duration * fps) : 0;
       cropInfo.textContent =
-        `元: ${video.videoWidth}×${video.videoHeight} / 切り抜き: ${rw}×${rh} (${rx}, ${ry}) / 予定: 約${totalFrames}コマ (${fps}fps)`;
+        `元: ${video.videoWidth}×${video.videoHeight} / 切り抜き: ${rw}×${rh} → 出力: ${outW}×${outH} (${totalFrames}コマ @ ${fps}fps)`;
     }
 
     function renderCropBox() {
@@ -519,13 +382,11 @@
       const dw = displayRect.w;
       const dh = displayRect.h;
       if (!dw || !dh) return;
-
       if (ratio === null) {
         clampCrop();
         renderCropBox();
         return;
       }
-
       let w = dw;
       let h = w / ratio;
       if (h > dh) {
@@ -545,17 +406,12 @@
       const prevH = displayRect.h;
       const rect = video.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
-
       displayRect.w = rect.width;
       displayRect.h = rect.height;
-
       if (prevW > 1 && prevH > 1) {
         const sx = displayRect.w / prevW;
         const sy = displayRect.h / prevH;
-        crop.x *= sx;
-        crop.y *= sy;
-        crop.w *= sx;
-        crop.h *= sy;
+        crop.x *= sx; crop.y *= sy; crop.w *= sx; crop.h *= sy;
         clampCrop();
         renderCropBox();
       } else {
@@ -567,7 +423,6 @@
       if (!file || !file.type.startsWith("video/")) return;
       if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = URL.createObjectURL(file);
-
       video.src = currentObjectUrl;
       video.load();
       uploadArea.style.display = "none";
@@ -580,116 +435,40 @@
     fileInput.addEventListener("change", (e) => {
       if (e.target.files[0]) loadVideoFile(e.target.files[0]);
     });
-
     changeFileBtn.addEventListener("click", () => {
       if (isExporting) return;
       fileInput.value = "";
       fileInput.click();
     });
-
-    uploadArea.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      uploadArea.classList.add("dragover");
-    });
-    uploadArea.addEventListener("dragleave", () => {
-      uploadArea.classList.remove("dragover");
-    });
+    uploadArea.addEventListener("dragover", (e) => { e.preventDefault(); uploadArea.classList.add("dragover"); });
+    uploadArea.addEventListener("dragleave", () => uploadArea.classList.remove("dragover"));
     uploadArea.addEventListener("drop", (e) => {
       e.preventDefault();
       uploadArea.classList.remove("dragover");
-      const file = e.dataTransfer.files[0];
-      if (file) loadVideoFile(file);
+      if (e.dataTransfer.files[0]) loadVideoFile(e.dataTransfer.files[0]);
     });
 
     video.addEventListener("loadedmetadata", () => {
       seekBar.max = video.duration || 0;
       timeLabel.textContent = `0:00 / ${formatTime(video.duration)}`;
-      requestAnimationFrame(() => {
-        syncDisplayRect();
-        fitCropToRatio(currentRatio);
-      });
+      requestAnimationFrame(() => { syncDisplayRect(); fitCropToRatio(currentRatio); });
     });
-
-    window.addEventListener("resize", () => {
-      if (workspace.style.display === "flex") {
-        syncDisplayRect();
-      }
-    });
-
+    window.addEventListener("resize", () => { if (workspace.style.display === "flex") syncDisplayRect(); });
     fpsInput.addEventListener("input", updateCropInfo);
-
-    autoFpsBtn.addEventListener("click", async () => {
-      if (isExporting || !video.videoWidth) return;
-      if (typeof video.requestVideoFrameCallback !== "function") {
-        statusText.textContent = "このブラウザはFPS自動計測に非対応です。手動で入力してください。";
-        return;
-      }
-      statusText.textContent = "FPSを計測中...";
-      const prevTime = video.currentTime;
-      const wasPaused = video.paused;
-      await seekTo(0);
-
-      const deltas = [];
-      let lastMediaTime = null;
-      let startWall = null;
-      let done = false;
-
-      await video.play();
-      await new Promise((resolve) => {
-        const finish = () => {
-          if (done) return;
-          done = true;
-          resolve();
-        };
-        const onFrame = (now, metadata) => {
-          if (done) return;
-          if (startWall === null) startWall = now;
-          if (lastMediaTime !== null) {
-            const dt = metadata.mediaTime - lastMediaTime;
-            if (dt > 0.001 && dt < 0.5) deltas.push(dt);
-          }
-          lastMediaTime = metadata.mediaTime;
-          if (now - startWall >= 900 || deltas.length >= 30 || video.ended) {
-            finish();
-          } else {
-            video.requestVideoFrameCallback(onFrame);
-          }
-        };
-        video.requestVideoFrameCallback(onFrame);
-        setTimeout(finish, 1500);
-      });
-
-      if (wasPaused) video.pause();
-      video.currentTime = prevTime;
-
-      if (deltas.length >= 3) {
-        deltas.sort((a, b) => a - b);
-        const medianDelta = deltas[Math.floor(deltas.length / 2)];
-        const detected = snapToCommonFps(1 / medianDelta);
-        fpsInput.value = detected;
-        updateCropInfo();
-        statusText.textContent = `FPSを ${detected}fps と推定しました。`;
-      } else {
-        statusText.textContent = "FPSを正確に計測できませんでした。手動で入力してください。";
-      }
-    });
+    scaleInput.addEventListener("input", updateCropInfo);
 
     playPauseBtn.addEventListener("click", () => {
       if (isExporting) return;
-      if (video.paused) video.play();
-      else video.pause();
+      if (video.paused) video.play(); else video.pause();
     });
-
     video.addEventListener("play", () => (playPauseBtn.textContent = "一時停止"));
     video.addEventListener("pause", () => (playPauseBtn.textContent = "再生"));
     video.addEventListener("timeupdate", () => {
       if (!isExporting) seekBar.value = video.currentTime;
       timeLabel.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
     });
-
     seekBar.addEventListener("input", () => {
-      if (isExporting) return;
-      video.currentTime = parseFloat(seekBar.value);
+      if (!isExporting) video.currentTime = parseFloat(seekBar.value);
     });
 
     ratioButtons.forEach((btn) => {
@@ -697,21 +476,18 @@
         ratioButtons.forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         const val = btn.dataset.ratio;
-        if (val === "free") {
-          currentRatio = null;
-        } else {
+        if (val === "free") currentRatio = null;
+        else {
           const [w, h] = val.split("/").map(Number);
           currentRatio = w / h;
-          customW.value = w;
-          customH.value = h;
+          customW.value = w; customH.value = h;
         }
         fitCropToRatio(currentRatio);
       });
     });
 
     applyCustomRatio.addEventListener("click", () => {
-      const w = parseFloat(customW.value);
-      const h = parseFloat(customH.value);
+      const w = parseFloat(customW.value), h = parseFloat(customH.value);
       if (!w || !h || w <= 0 || h <= 0) return;
       ratioButtons.forEach((b) => b.classList.remove("active"));
       currentRatio = w / h;
@@ -721,91 +497,245 @@
     centerBtn.addEventListener("click", () => {
       crop.x = (displayRect.w - crop.w) / 2;
       crop.y = (displayRect.h - crop.h) / 2;
-      clampCrop();
-      renderCropBox();
+      clampCrop(); renderCropBox();
     });
-
     maxFitBtn.addEventListener("click", () => fitCropToRatio(currentRatio));
 
-    let dragMode = null;
-    let startPointer = { x: 0, y: 0 };
-    let startCrop = { x: 0, y: 0, w: 0, h: 0 };
-
+    let dragMode = null, startPointer = { x: 0, y: 0 }, startCrop = { x: 0, y: 0, w: 0, h: 0 };
     cropBox.addEventListener("pointerdown", (e) => {
       if (isExporting) return;
-      e.preventDefault();
-      e.stopPropagation();
+      e.preventDefault(); e.stopPropagation();
       dragMode = e.target === resizeHandle ? "resize" : "move";
       startPointer = { x: e.clientX, y: e.clientY };
       startCrop = { ...crop };
       cropBox.setPointerCapture(e.pointerId);
     });
-
     cropBox.addEventListener("pointermove", (e) => {
       if (!dragMode) return;
-      const dx = e.clientX - startPointer.x;
-      const dy = e.clientY - startPointer.y;
-
+      const dx = e.clientX - startPointer.x, dy = e.clientY - startPointer.y;
       if (dragMode === "move") {
-        crop.x = startCrop.x + dx;
-        crop.y = startCrop.y + dy;
-        clampCrop();
-      } else if (dragMode === "resize") {
-        let newW = startCrop.w + dx;
-        let newH = startCrop.h + dy;
-
+        crop.x = startCrop.x + dx; crop.y = startCrop.y + dy; clampCrop();
+      } else {
+        let newW = startCrop.w + dx, newH = startCrop.h + dy;
         if (currentRatio !== null) {
           newH = newW / currentRatio;
-          if (startCrop.x + newW > displayRect.w) {
-            newW = displayRect.w - startCrop.x;
-            newH = newW / currentRatio;
-          }
-          if (startCrop.y + newH > displayRect.h) {
-            newH = displayRect.h - startCrop.y;
-            newW = newH * currentRatio;
-          }
+          if (startCrop.x + newW > displayRect.w) { newW = displayRect.w - startCrop.x; newH = newW / currentRatio; }
+          if (startCrop.y + newH > displayRect.h) { newH = displayRect.h - startCrop.y; newW = newH * currentRatio; }
           if (newW < 30 || newH < 30) return;
         } else {
           newW = Math.max(30, Math.min(newW, displayRect.w - startCrop.x));
           newH = Math.max(30, Math.min(newH, displayRect.h - startCrop.y));
         }
-
-        crop.w = newW;
-        crop.h = newH;
+        crop.w = newW; crop.h = newH;
       }
-
       renderCropBox();
     });
-
     cropBox.addEventListener("pointerup", () => (dragMode = null));
     cropBox.addEventListener("pointercancel", () => (dragMode = null));
 
     function seekTo(timeSec) {
       return new Promise((resolve) => {
         const clamped = Math.min(Math.max(0, timeSec), Math.max(0, video.duration - 0.001));
-        const onSeeked = () => {
-          video.removeEventListener("seeked", onSeeked);
-          resolve();
-        };
+        const onSeeked = () => { video.removeEventListener("seeked", onSeeked); resolve(); };
         video.addEventListener("seeked", onSeeked);
         video.currentTime = clamped;
       });
     }
 
-    function pickMimeType() {
-      const candidates = [
-        "video/webm;codecs=vp9",
-        "video/webm;codecs=vp8",
-        "video/webm"
-      ];
-      return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    // 最小限の WebM (VP8/VP9) 書き出し用ライター（SimpleBlockベース）
+    function createSimpleWebmMuxer(width, height, fps, codecId) {
+      const clusters = [];
+      let currentCluster = null;
+      let clusterStartMs = 0;
+
+      function encodeVint(val, length) {
+        const buf = new Uint8Array(length);
+        let v = val;
+        for (let i = length - 1; i >= 0; i--) {
+          buf[i] = v & 0xff;
+          v = Math.floor(v / 256);
+        }
+        buf[0] |= 1 << (8 - length);
+        return buf;
+      }
+
+      function encodeElement(idBytes, dataBytes) {
+        const sizeBytes = encodeVint(dataBytes.length, 4);
+        const out = new Uint8Array(idBytes.length + sizeBytes.length + dataBytes.length);
+        out.set(idBytes, 0);
+        out.set(sizeBytes, idBytes.length);
+        out.set(dataBytes, idBytes.length + sizeBytes.length);
+        return out;
+      }
+
+      function concat(parts) {
+        const total = parts.reduce((s, p) => s + p.length, 0);
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const p of parts) { out.set(p, offset); offset += p.length; }
+        return out;
+      }
+
+      function float64(num) {
+        const buf = new ArrayBuffer(8);
+        new DataView(buf).setFloat64(0, num, false);
+        return new Uint8Array(buf);
+      }
+
+      function uintBytes(val) {
+        const arr = [];
+        let v = Math.floor(val);
+        do { arr.unshift(v & 0xff); v = Math.floor(v / 256); } while (v > 0);
+        return new Uint8Array(arr);
+      }
+
+      function strBytes(s) {
+        return new TextEncoder().encode(s);
+      }
+
+      function addChunk(chunk, meta) {
+        const timestampMs = Math.round(chunk.timestamp / 1000);
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+
+        const isKey = chunk.type === "key";
+        if (!currentCluster || isKey) {
+          if (currentCluster) {
+            clusters.push(encodeElement(
+              new Uint8Array([0x1f, 0x43, 0xb6, 0x75]),
+              concat([encodeElement(new Uint8Array([0xe7]), uintBytes(clusterStartMs)), ...currentCluster])
+            ));
+          }
+          clusterStartMs = timestampMs;
+          currentCluster = [];
+        }
+
+        const relTime = Math.max(0, Math.min(32767, timestampMs - clusterStartMs));
+        const header = new Uint8Array(4);
+        header[0] = 0x81; // Track 1
+        header[1] = (relTime >> 8) & 0xff;
+        header[2] = relTime & 0xff;
+        header[3] = isKey ? 0x80 : 0x00;
+
+        const blockPayload = concat([header, data]);
+        currentCluster.push(encodeElement(new Uint8Array([0xa3]), blockPayload));
+      }
+
+      function finalize(durationSec) {
+        if (currentCluster) {
+          clusters.push(encodeElement(
+            new Uint8Array([0x1f, 0x43, 0xb6, 0x75]),
+            concat([encodeElement(new Uint8Array([0xe7]), uintBytes(clusterStartMs)), ...currentCluster])
+          ));
+        }
+
+        const ebml = encodeElement(
+          new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
+          concat([
+            encodeElement(new Uint8Array([0x42, 0x86]), new Uint8Array([1])),
+            encodeElement(new Uint8Array([0x42, 0xf7]), new Uint8Array([1])),
+            encodeElement(new Uint8Array([0x42, 0xf2]), new Uint8Array([4])),
+            encodeElement(new Uint8Array([0x42, 0xf3]), new Uint8Array([8])),
+            encodeElement(new Uint8Array([0x42, 0x82]), strBytes("webm")),
+            encodeElement(new Uint8Array([0x42, 0x87]), new Uint8Array([2])),
+            encodeElement(new Uint8Array([0x42, 0x85]), new Uint8Array([2]))
+          ])
+        );
+
+        const info = encodeElement(
+          new Uint8Array([0x15, 0x49, 0xa9, 0x66]),
+          concat([
+            encodeElement(new Uint8Array([0x2a, 0xd7, 0xb1]), uintBytes(1_000_000)),
+            encodeElement(new Uint8Array([0x4d, 0x80]), strBytes("shirasu-cropper")),
+            encodeElement(new Uint8Array([0x57, 0x41]), strBytes("shirasu-cropper")),
+            encodeElement(new Uint8Array([0x44, 0x89]), float64(durationSec * 1000))
+          ])
+        );
+
+        const videoEntry = concat([
+          encodeElement(new Uint8Array([0xe0]), uintBytes(width)),
+          encodeElement(new Uint8Array([0xba]), uintBytes(height))
+        ]);
+
+        const trackEntry = encodeElement(
+          new Uint8Array([0xae]),
+          concat([
+            encodeElement(new Uint8Array([0xd7]), new Uint8Array([1])),
+            encodeElement(new Uint8Array([0x73, 0xc5]), uintBytes(1)),
+            encodeElement(new Uint8Array([0x83]), new Uint8Array([1])),
+            encodeElement(new Uint8Array([0x86]), strBytes(codecId)),
+            encodeElement(new Uint8Array([0xe0]), videoEntry)
+          ])
+        );
+
+        const tracks = encodeElement(new Uint8Array([0x16, 0x54, 0xae, 0x6b]), trackEntry);
+        const segment = encodeElement(new Uint8Array([0x18, 0x53, 0x80, 0x67]), concat([info, tracks, ...clusters]));
+        return new Blob([concat([ebml, segment])], { type: "video/webm" });
+      }
+
+      return { addChunk, finalize };
     }
 
-    function releaseFrames(frames) {
-      for (const bmp of frames) {
-        if (bmp && typeof bmp.close === "function") bmp.close();
+    async function exportWithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames) {
+      const candidates = [
+        { codec: "vp8", muxCodec: "V_VP8" },
+        { codec: "vp09.00.10.08", muxCodec: "V_VP9" }
+      ];
+
+      let chosen = null;
+      for (const c of candidates) {
+        const support = await VideoEncoder.isConfigSupported({
+          codec: c.codec,
+          width: outW,
+          height: outH,
+          bitrate: Math.min(25_000_000, Math.max(3_000_000, Math.round(outW * outH * fps * 0.12))),
+          framerate: fps
+        });
+        if (support.supported) { chosen = c; break; }
       }
-      frames.length = 0;
+      if (!chosen) return null;
+
+      const muxer = createSimpleWebmMuxer(outW, outH, fps, chosen.muxCodec);
+      let encoderError = null;
+
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addChunk(chunk, meta),
+        error: (e) => { encoderError = e; }
+      });
+
+      encoder.configure({
+        codec: chosen.codec,
+        width: outW,
+        height: outH,
+        bitrate: Math.min(25_000_000, Math.max(3_000_000, Math.round(outW * outH * fps * 0.12))),
+        framerate: fps
+      });
+
+      for (let i = 0; i < totalFrames; i++) {
+        if (cancelRequested || encoderError) break;
+        await seekTo(i / fps);
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+
+        const timestampUs = Math.round((i * 1_000_000) / fps);
+        const durationUs = Math.round(1_000_000 / fps);
+        const frame = new VideoFrame(workCanvas, { timestamp: timestampUs, duration: durationUs });
+        encoder.encode(frame, { keyFrame: i % Math.round(fps * 2) === 0 });
+        frame.close();
+
+        // エンコーダのキューが溜まりすぎないように待機
+        while (encoder.encodeQueueSize > 6 && !cancelRequested) {
+          await new Promise((r) => setTimeout(r, 4));
+        }
+
+        progressBar.style.width = `${((i + 1) / totalFrames) * 100}%`;
+        statusText.textContent = `逐次エンコード中: ${i + 1} / ${totalFrames} コマ (${fps}fps)`;
+      }
+
+      await encoder.flush();
+      encoder.close();
+
+      if (cancelRequested || encoderError) return null;
+      return muxer.finalize(totalFrames / fps);
     }
 
     exportBtn.addEventListener("click", async () => {
@@ -818,139 +748,47 @@
       progressWrap.style.display = "block";
       progressBar.style.width = "0%";
       outputPreview.style.display = "none";
-
       video.pause();
 
       const fps = getTargetFps();
-      const frameDurationMs = 1000 / fps;
       const totalFrames = Math.ceil(video.duration * fps);
-
       const scaleX = video.videoWidth / displayRect.w;
       const scaleY = video.videoHeight / displayRect.h;
       const sx = Math.round(crop.x * scaleX);
       const sy = Math.round(crop.y * scaleY);
-      const sw = Math.max(2, Math.round(crop.w * scaleX));
-      const sh = Math.max(2, Math.round(crop.h * scaleY));
+      const sw = even(crop.w * scaleX);
+      const sh = even(crop.h * scaleY);
+      const outW = even(sw * getScale());
+      const outH = even(sh * getScale());
 
-      workCanvas.width = sw;
-      workCanvas.height = sh;
+      workCanvas.width = outW;
+      workCanvas.height = outH;
 
-      // ===== ステップ1：全コマを先に抽出してメモリへ保持（録画時間はまだ消費しない） =====
-      const frames = [];
-      try {
-        for (let i = 0; i < totalFrames; i++) {
-          if (cancelRequested) break;
-          await seekTo(i / fps);
-          const bmp = await createImageBitmap(video, sx, sy, sw, sh);
-          frames.push(bmp);
-
-          const pct = ((i + 1) / totalFrames) * 50;
-          progressBar.style.width = `${pct}%`;
-          statusText.textContent = `[1/2] コマ抽出中: ${i + 1} / ${totalFrames} コマ`;
-        }
-      } catch (err) {
-        releaseFrames(frames);
-        isExporting = false;
-        exportBtn.disabled = false;
-        cancelExportBtn.style.display = "none";
-        statusText.textContent = "コマ抽出中にエラーが発生しました（メモリ不足の可能性があります）。";
-        return;
+      let blob = null;
+      if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
+        blob = await exportWithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames);
       }
-
-      if (cancelRequested || frames.length === 0) {
-        releaseFrames(frames);
-        isExporting = false;
-        exportBtn.disabled = false;
-        cancelExportBtn.style.display = "none";
-        progressWrap.style.display = "none";
-        statusText.textContent = "書き出しを中止しました。";
-        return;
-      }
-
-      // ===== ステップ2：抽出したコマを正確な時刻（i * 1000/fps）で動画化 =====
-      const stream = workCanvas.captureStream(0);
-      const videoTrack = stream.getVideoTracks()[0];
-      const mimeType = pickMimeType();
-      const pixelRate = sw * sh * fps;
-      const videoBitsPerSecond = Math.min(35_000_000, Math.max(6_000_000, Math.round(pixelRate * 0.14)));
-
-      const chunks = [];
-      mediaRecorder = mimeType
-        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond })
-        : new MediaRecorder(stream);
-
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
-      const stopPromise = new Promise((resolve) => {
-        mediaRecorder.onstop = () => resolve();
-      });
-
-      mediaRecorder.start(250);
-      const startTime = performance.now();
-
-      await new Promise((resolve) => {
-        let lastIndex = -1;
-
-        function tick() {
-          if (cancelRequested) {
-            resolve();
-            return;
-          }
-
-          const elapsed = performance.now() - startTime;
-          const idx = Math.floor(elapsed / frameDurationMs);
-
-          if (idx >= frames.length) {
-            resolve();
-            return;
-          }
-
-          if (idx > lastIndex) {
-            ctx.drawImage(frames[idx], 0, 0, sw, sh);
-            if (videoTrack && typeof videoTrack.requestFrame === "function") {
-              videoTrack.requestFrame();
-            }
-            lastIndex = idx;
-
-            const pct = 50 + ((idx + 1) / frames.length) * 50;
-            progressBar.style.width = `${pct}%`;
-            statusText.textContent = `[2/2] 動画化中: ${idx + 1} / ${frames.length} コマ (${(elapsed / 1000).toFixed(1)}秒 / ${video.duration.toFixed(1)}秒)`;
-          }
-
-          requestAnimationFrame(tick);
-        }
-
-        requestAnimationFrame(tick);
-      });
-
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        mediaRecorder.stop();
-      }
-      await stopPromise;
-      releaseFrames(frames);
 
       isExporting = false;
       exportBtn.disabled = false;
       cancelExportBtn.style.display = "none";
 
-      if (cancelRequested) {
+      if (cancelRequested || !blob) {
         progressWrap.style.display = "none";
-        statusText.textContent = "書き出しを中止しました。";
+        statusText.textContent = cancelRequested
+          ? "書き出しを中止しました。"
+          : "このブラウザは WebCodecs 書き出しに非対応です（出力倍率を 0.5 に下げるか、Chrome/Edge でお試しください）。";
         return;
       }
 
-      const blob = new Blob(chunks, { type: mimeType || "video/webm" });
       if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
       outputObjectUrl = URL.createObjectURL(blob);
-
       resultVideo.src = outputObjectUrl;
       downloadLink.href = outputObjectUrl;
-      downloadLink.download = `cropped-${sw}x${sh}-${fps}fps.webm`;
+      downloadLink.download = `cropped-${outW}x${outH}-${fps}fps.webm`;
       outputPreview.style.display = "flex";
       progressBar.style.width = "100%";
-      statusText.textContent = `完了！（${totalFrames}コマ / ${sw}×${sh} / ${fps}fps）`;
+      statusText.textContent = `完了！（${totalFrames}コマ / ${outW}×${outH} / ${fps}fps / 約${(totalFrames / fps).toFixed(2)}秒）`;
     });
 
     cancelExportBtn.addEventListener("click", () => {
