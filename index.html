@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>動画アスペクト比クロッパー（MP4直接出力・iPad Console付き）</title>
+  <title>動画アスペクト比クロッパー（mp4-muxer版）</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -209,8 +209,8 @@
 </head>
 <body>
   <header>
-    <h1>動画アスペクト比クロッパー（MP4直接出力）</h1>
-    <p>iPad確認用Console付き</p>
+    <h1>動画アスペクト比クロッパー（mp4-muxer版）</h1>
+    <p>WebCodecs + mp4-muxer で正規MP4を出力（iPad確認用Console付き）</p>
   </header>
 
   <main class="container">
@@ -298,7 +298,9 @@
 
   <canvas id="workCanvas" style="display:none;"></canvas>
 
-  <script>
+  <script type="module">
+    import { Muxer, ArrayBufferTarget } from "https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm";
+
     const consoleLog = document.getElementById("consoleLog");
     const copyLogBtn = document.getElementById("copyLogBtn");
     const clearLogBtn = document.getElementById("clearLogBtn");
@@ -325,7 +327,7 @@
     });
     clearLogBtn.addEventListener("click", () => { consoleLog.textContent = ""; });
 
-    logMsg(`VideoEncoder: ${typeof VideoEncoder !== "undefined"} / VideoFrame: ${typeof VideoFrame !== "undefined"}`);
+    logMsg(`mp4-muxer loaded / VideoEncoder: ${typeof VideoEncoder !== "undefined"} / VideoFrame: ${typeof VideoFrame !== "undefined"}`);
 
     const uploadArea = document.getElementById("uploadArea");
     const fileInput = document.getElementById("fileInput");
@@ -367,6 +369,14 @@
     const getTargetFps = () => Math.max(1, parseFloat(fpsInput.value) || 60);
     const getScale = () => Math.min(1, Math.max(0.1, parseFloat(scaleInput.value) || 0.5));
     const formatTime = (s) => !isFinite(s) ? "0:00" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+    resultVideo.addEventListener("error", () => {
+      const err = resultVideo.error;
+      logMsg(`resultVideo ERR code=${err?.code} msg=${err?.message || ""}`, true);
+    });
+    resultVideo.addEventListener("loadedmetadata", () => {
+      logMsg(`resultVideo meta: ${resultVideo.videoWidth}x${resultVideo.videoHeight} dur=${resultVideo.duration.toFixed(2)}s`);
+    });
 
     function updateCropInfo() {
       if (!video.videoWidth || !displayRect.w) return;
@@ -493,66 +503,6 @@
       });
     }
 
-    function createFragmentedMp4Muxer(width, height, fps) {
-      const timescale = 90000, defaultSampleDuration = Math.max(1, Math.round(timescale / fps));
-      const fragments = []; let avcC = null, sequenceNumber = 1, pendingSamples = [], baseDecodeTime = 0;
-      const u32 = (v) => new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
-      const u16 = (v) => new Uint8Array([(v >>> 8) & 255, v & 255]);
-      const ascii = (s) => new TextEncoder().encode(s);
-      const concat = (parts) => { const out = new Uint8Array(parts.reduce((a, b) => a + b.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
-      const box = (type, ...ch) => { const b = concat(ch); return concat([u32(b.length + 8), ascii(type), b]); };
-      function annexBToAvcc(data) {
-        const nals = []; let i = 0;
-        while (i < data.length) {
-          let sc = (i + 3 < data.length && !data[i] && !data[i+1] && !data[i+2] && data[i+3] === 1) ? 4 : ((i + 2 < data.length && !data[i] && !data[i+1] && data[i+2] === 1) ? 3 : 0);
-          if (!sc) { i++; continue; }
-          const start = i + sc; let next = start;
-          while (next < data.length && !((next + 3 < data.length && !data[next] && !data[next+1] && !data[next+2] && data[next+3] === 1) || (next + 2 < data.length && !data[next] && !data[next+1] && data[next+2] === 1))) next++;
-          if (next > start) nals.push(data.subarray(start, next));
-          i = next;
-        }
-        return nals.length ? concat(nals.flatMap((n) => [u32(n.length), n])) : data;
-      }
-      function flushFragment() {
-        if (!pendingSamples.length || !avcC) return;
-        const mdatPayload = concat(pendingSamples.map((s) => s.data));
-        const trunHeaderSize = 12 + pendingSamples.length * 16;
-        const moofSize = 16 + 16 + 20 + 8 + trunHeaderSize + 8;
-        const mfhd = box("mfhd", u32(0), u32(sequenceNumber++));
-        const tfhd = box("tfhd", u32(0x020000), u32(1));
-        const tfdt = box("tfdt", u32(0x01000000), u32(0), u32(baseDecodeTime));
-        const trun = box("trun", u32(0x000f01), u32(pendingSamples.length), u32(moofSize + 8), ...pendingSamples.flatMap((s) => [u32(s.duration), u32(s.data.length), u32(s.isKey ? 0x02000000 : 0x01010000), u32(0)]));
-        fragments.push(box("moof", mfhd, box("traf", tfhd, tfdt, trun)), concat([u32(mdatPayload.length + 8), ascii("mdat"), mdatPayload]));
-        for (const s of pendingSamples) baseDecodeTime += s.duration;
-        pendingSamples = [];
-      }
-      function addChunk(chunk, meta) {
-        if (!avcC && meta?.decoderConfig?.description) {
-          const d = meta.decoderConfig.description;
-          const bytes = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
-          avcC = box("avcC", bytes);
-        }
-        const raw = new Uint8Array(chunk.byteLength); chunk.copyTo(raw);
-        const data = (raw[0] === 0 && raw[1] === 0 && (raw[2] === 1 || (raw[2] === 0 && raw[3] === 1))) ? annexBToAvcc(raw) : raw;
-        const isKey = chunk.type === "key";
-        if (isKey && pendingSamples.length) flushFragment();
-        pendingSamples.push({ data, duration: chunk.duration ? Math.max(1, Math.round((chunk.duration / 1e6) * timescale)) : defaultSampleDuration, isKey });
-      }
-      function finalize(durationSec) {
-        flushFragment();
-        const dur = Math.max(1, Math.round(durationSec * timescale));
-        const ftyp = box("ftyp", ascii("iso5"), u32(0x200), ascii("iso5"), ascii("iso6"), ascii("mp41"));
-        const mvhd = box("mvhd", u32(0), u32(0), u32(0), u32(timescale), u32(dur), u32(0x10000), u16(0x100), new Uint8Array(10), u32(0x10000), u32(0), u32(0), u32(0), u32(0x10000), u32(0), u32(0), u32(0), u32(0x40000000), new Uint8Array(24), u32(2));
-        const tkhd = box("tkhd", u32(7), u32(0), u32(0), u32(1), u32(0), u32(dur), new Uint8Array(8), u16(0), u16(0), u16(0), u16(0), u32(0x10000), u32(0), u32(0), u32(0), u32(0x10000), u32(0), u32(0), u32(0), u32(0x40000000), u32(width << 16), u32(height << 16));
-        const mdhd = box("mdhd", u32(0), u32(0), u32(0), u32(timescale), u32(dur), u16(0x55c4), u16(0));
-        const hdlr = box("hdlr", u32(0), u32(0), ascii("vide"), new Uint8Array(12), ascii("VideoHandler\0"));
-        const stsd = box("stsd", u32(0), u32(1), box("avc1", concat([new Uint8Array(6), u16(1), new Uint8Array(16), u16(width), u16(height), u32(0x480000), u32(0x480000), u32(0), u16(1), new Uint8Array(32), u16(0x18), u16(0xffff), avcC || new Uint8Array(0)])));
-        const trak = box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", box("vmhd", u32(1), new Uint8Array(8)), box("dinf", box("dref", u32(0), u32(1), box("url ", u32(1)))), box("stbl", stsd, box("stts", u32(0), u32(0)), box("stsc", u32(0), u32(0)), box("stco", u32(0), u32(0))))));
-        return new Blob([concat([ftyp, box("moov", mvhd, trak, box("mvex", box("trex", u32(0), u32(1), u32(1), u32(0), u32(0)))), ...fragments])], { type: "video/mp4" });
-      }
-      return { addChunk, finalize };
-    }
-
     async function pickH264Codec(width, height, fps, bitrate) {
       const candidates = [
         "avc1.640033",
@@ -601,12 +551,27 @@
         return;
       }
 
-      const muxer = createFragmentedMp4Muxer(outW, outH, fps);
-      let encoderError = null, chunkCount = 0;
+      const target = new ArrayBufferTarget();
+      const muxer = new Muxer({
+        target,
+        video: {
+          codec: "avc",
+          width: outW,
+          height: outH
+        },
+        fastStart: "in-memory"
+      });
+
+      let encoderError = null, chunkCount = 0, gotDecoderConfig = false;
       const encoder = new VideoEncoder({
-        output: (chunk, meta) => { chunkCount++; muxer.addChunk(chunk, meta); },
+        output: (chunk, meta) => {
+          if (meta?.decoderConfig?.description) gotDecoderConfig = true;
+          chunkCount++;
+          muxer.addVideoChunk(chunk, meta);
+        },
         error: (e) => { encoderError = e; logMsg(`encoder error: ${e.message}`, true); }
       });
+
       encoder.configure({
         codec,
         width: outW,
@@ -652,21 +617,23 @@
         encoderError = e; logMsg(`flush/close err: ${e.message}`, true);
       }
 
+      muxer.finalize();
+
       isExporting = false; exportBtn.disabled = false; cancelExportBtn.style.display = "none";
-      if (cancelRequested || encoderError || chunkCount === 0) {
-        statusText.textContent = `停止/失敗 (chunks:${chunkCount})`;
-        logMsg(`finished with error/cancel. chunks=${chunkCount}`, true);
+      if (cancelRequested || encoderError || chunkCount === 0 || !gotDecoderConfig) {
+        statusText.textContent = `停止/失敗 (chunks:${chunkCount}, avcC:${gotDecoderConfig})`;
+        logMsg(`finished with error/cancel. chunks=${chunkCount}, avcC=${gotDecoderConfig}`, true);
         return;
       }
 
-      const blob = muxer.finalize(totalFrames / fps);
+      const blob = new Blob([target.buffer], { type: "video/mp4" });
       if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
       outputObjectUrl = URL.createObjectURL(blob);
       resultVideo.src = outputObjectUrl;
       downloadLink.href = outputObjectUrl;
       downloadLink.download = `cropped-${outW}x${outH}-${fps}fps.mp4`;
       outputPreview.style.display = "flex";
-      logMsg(`DONE: ${(blob.size / 1024 / 1024).toFixed(2)}MB, chunks=${chunkCount}`);
+      logMsg(`DONE: ${(blob.size / 1024 / 1024).toFixed(2)}MB, chunks=${chunkCount}, avcC=true`);
       statusText.textContent = "完了";
     });
 
