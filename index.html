@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>動画アスペクト比クロッパー（iPad Console付き）</title>
+  <title>動画アスペクト比クロッパー（MP4直接出力・iPad Console付き）</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -178,7 +178,6 @@
       border-radius: 8px;
     }
 
-    /* 最低限の画面内Console */
     .console-card {
       background: #020617;
       border: 1px solid var(--border);
@@ -555,9 +554,23 @@
     }
 
     async function pickH264Codec(width, height, fps, bitrate) {
-      for (const codec of ["avc1.42E01E", "avc1.42001F", "avc1.4D401F", "avc1.640028"]) {
+      const candidates = [
+        "avc1.640033",
+        "avc1.64002A",
+        "avc1.4D4028",
+        "avc1.42001F",
+        "avc1.42E01E"
+      ];
+      for (const codec of candidates) {
         try {
-          const r = await VideoEncoder.isConfigSupported({ codec, width, height, bitrate, framerate: fps, avc: { format: "avc" } });
+          const r = await VideoEncoder.isConfigSupported({
+            codec,
+            width,
+            height,
+            bitrate,
+            framerate: fps,
+            latencyMode: "realtime"
+          });
           logMsg(`codec check ${codec}: ${r.supported}`);
           if (r.supported) return codec;
         } catch (e) { logMsg(`codec check ${codec} err: ${e.message}`, true); }
@@ -594,23 +607,34 @@
         output: (chunk, meta) => { chunkCount++; muxer.addChunk(chunk, meta); },
         error: (e) => { encoderError = e; logMsg(`encoder error: ${e.message}`, true); }
       });
-      encoder.configure({ codec, width: outW, height: outH, bitrate, framerate: fps, avc: { format: "avc" } });
+      encoder.configure({
+        codec,
+        width: outW,
+        height: outH,
+        bitrate,
+        framerate: fps,
+        latencyMode: "realtime"
+      });
       logMsg(`start: ${outW}x${outH} ${fps}fps total=${totalFrames} codec=${codec}`);
 
       for (let i = 0; i < totalFrames; i++) {
         if (cancelRequested || encoderError || encoder.state === "closed") break;
         await seekTo(i / fps);
         ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
-        const frame = new VideoFrame(workCanvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
+        const frame = new VideoFrame(workCanvas, { timestamp: Math.round((i * 1e6) / fps) });
         try {
-          encoder.encode(frame, { keyFrame: i % Math.max(1, Math.round(fps * 2)) === 0 });
+          encoder.encode(frame, { keyFrame: i === 0 || i % Math.max(1, Math.round(fps * 2)) === 0 });
         } catch (e) {
-          encoderError = e; logMsg(`encode throw @${i}: ${e.message}`, true); frame.close(); break;
+          encoderError = e; logMsg(`encode throw @${i} state=${encoder.state}: ${e.message}`, true); frame.close(); break;
         }
         frame.close();
 
+        if (i === 0) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+
         const t0 = performance.now();
-        while (encoder.encodeQueueSize > 4 && !cancelRequested && !encoderError) {
+        while (encoder.encodeQueueSize > 2 && !cancelRequested && !encoderError) {
           if (performance.now() - t0 > 2500) {
             encoderError = new Error(`queue stuck @${i} state=${encoder.state} q=${encoder.encodeQueueSize}`);
             logMsg(encoderError.message, true);
