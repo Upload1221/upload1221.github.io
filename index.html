@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>動画アスペクト比クロッパー</title>
+  <title>動画アスペクト比クロッパー（全コマ抽出・FPS固定）</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -40,7 +40,7 @@
     }
 
     header h1 {
-      font-size: 1.5rem;
+      font-size: 1.45rem;
       font-weight: 700;
       margin-bottom: 6px;
     }
@@ -136,15 +136,11 @@
       touch-action: none;
     }
 
-    .crop-box::before,
-    .crop-box::after {
+    .crop-box::before {
       content: "";
       position: absolute;
       inset: 0;
       pointer-events: none;
-    }
-
-    .crop-box::before {
       background:
         linear-gradient(to right, rgba(255,255,255,0.25) 1px, transparent 1px) 33.33% 0 / 33.33% 100% no-repeat,
         linear-gradient(to bottom, rgba(255,255,255,0.25) 1px, transparent 1px) 0 33.33% / 100% 33.33% no-repeat;
@@ -165,7 +161,7 @@
 
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 16px;
     }
 
@@ -232,15 +228,20 @@
       color: #fff;
     }
 
-    .custom-ratio {
+    .inline-inputs {
       display: flex;
       align-items: center;
-      gap: 6px;
-      margin-top: 2px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
-    .custom-ratio input {
-      width: 68px;
+    .inline-inputs label {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .inline-inputs input {
+      width: 72px;
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
@@ -281,7 +282,7 @@
       height: 100%;
       width: 0%;
       background: var(--accent);
-      transition: width 0.1s linear;
+      transition: width 0.08s linear;
     }
 
     .status {
@@ -329,8 +330,8 @@
 </head>
 <body>
   <header>
-    <h1>動画アスペクト比クロッパー</h1>
-    <p>元のFPSを維持したまま指定のアスペクト比で切り抜き・保存できます（サーバー送信なし）</p>
+    <h1>動画アスペクト比クロッパー（全コマ抽出方式）</h1>
+    <p>1コマずつ正確にシークして切り抜き、指定FPSで無音動画として再構築します</p>
   </header>
 
   <main class="container">
@@ -342,9 +343,9 @@
     </label>
 
     <section class="workspace" id="workspace">
-      <div class="stage-wrapper" id="stageWrapper">
-        <div class="video-container" id="videoContainer">
-          <video id="video" playsinline crossorigin="anonymous"></video>
+      <div class="stage-wrapper">
+        <div class="video-container">
+          <video id="video" playsinline muted crossorigin="anonymous"></video>
           <div class="crop-box" id="cropBox">
             <div class="resize-handle" id="resizeHandle"></div>
           </div>
@@ -370,7 +371,7 @@
             <button type="button" data-ratio="4/5">4:5</button>
             <button type="button" data-ratio="21/9">21:9</button>
           </div>
-          <div class="custom-ratio">
+          <div class="inline-inputs">
             <input type="number" id="customW" min="1" placeholder="幅" value="16" />
             <span>:</span>
             <input type="number" id="customH" min="1" placeholder="高さ" value="9" />
@@ -379,14 +380,19 @@
         </div>
 
         <div class="control-card">
-          <h2>切り抜き情報 & 出力</h2>
-          <div class="info-text" id="cropInfo">元サイズ: - × - / FPS: 計測中 / 切り抜き: - × -</div>
+          <h2>FPS・切り抜き設定</h2>
+          <div class="inline-inputs">
+            <label for="fpsInput">出力FPS</label>
+            <input type="number" id="fpsInput" min="1" max="240" step="0.001" value="60" />
+            <button type="button" id="autoFpsBtn">自動計測</button>
+          </div>
+          <div class="info-text" id="cropInfo">元サイズ: - × - / 切り抜き: - × -</div>
           <div class="actions-row">
             <button type="button" id="centerBtn">中央に配置</button>
             <button type="button" id="maxFitBtn">最大サイズ</button>
           </div>
           <div class="actions-row">
-            <button type="button" id="exportBtn" class="primary">切り抜いて書き出し</button>
+            <button type="button" id="exportBtn" class="primary">全コマ抽出して書き出し（無音）</button>
             <button type="button" id="cancelExportBtn" class="danger" style="display:none;">中止</button>
           </div>
           <div class="progress-bar-wrap" id="progressWrap">
@@ -426,6 +432,8 @@
     const customH = document.getElementById("customH");
     const applyCustomRatio = document.getElementById("applyCustomRatio");
 
+    const fpsInput = document.getElementById("fpsInput");
+    const autoFpsBtn = document.getElementById("autoFpsBtn");
     const cropInfo = document.getElementById("cropInfo");
     const centerBtn = document.getElementById("centerBtn");
     const maxFitBtn = document.getElementById("maxFitBtn");
@@ -444,24 +452,21 @@
     let currentRatio = 16 / 9;
     let crop = { x: 0, y: 0, w: 100, h: 100 };
     let displayRect = { w: 1, h: 1 };
-    let detectedFps = null; // 推定FPS（未確定時はnull）
     let isExporting = false;
     let cancelRequested = false;
     let mediaRecorder = null;
-    let animationFrameId = null;
-    let rvfcHandle = null;
     let currentObjectUrl = null;
     let outputObjectUrl = null;
 
     const COMMON_FPS = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 144, 240];
 
     function snapToCommonFps(rawFps) {
-      if (!isFinite(rawFps) || rawFps < 5 || rawFps > 300) return 60;
+      if (!isFinite(rawFps) || rawFps < 1 || rawFps > 300) return 60;
       let best = rawFps;
       let minDiff = Infinity;
       for (const candidate of COMMON_FPS) {
         const diff = Math.abs(rawFps - candidate);
-        if (diff < minDiff && diff <= 1.2) {
+        if (diff < minDiff && diff <= 1.5) {
           minDiff = diff;
           best = candidate;
         }
@@ -476,6 +481,11 @@
       return `${m}:${String(s).padStart(2, "0")}`;
     }
 
+    function getTargetFps() {
+      const v = parseFloat(fpsInput.value);
+      return isFinite(v) && v >= 1 ? v : 60;
+    }
+
     function updateCropInfo() {
       if (!video.videoWidth || !displayRect.w) return;
       const scaleX = video.videoWidth / displayRect.w;
@@ -484,9 +494,10 @@
       const ry = Math.round(crop.y * scaleY);
       const rw = Math.max(2, Math.round(crop.w * scaleX));
       const rh = Math.max(2, Math.round(crop.h * scaleY));
-      const fpsText = detectedFps ? `${detectedFps}fps` : "60fps(推定前)";
+      const fps = getTargetFps();
+      const totalFrames = video.duration ? Math.ceil(video.duration * fps) : 0;
       cropInfo.textContent =
-        `元サイズ: ${video.videoWidth} × ${video.videoHeight} / FPS: ${fpsText} / 切り抜き: ${rw} × ${rh} (位置: ${rx}, ${ry})`;
+        `元: ${video.videoWidth}×${video.videoHeight} / 切り抜き: ${rw}×${rh} (${rx}, ${ry}) / 予定: 約${totalFrames}コマ (${fps}fps)`;
     }
 
     function renderCropBox() {
@@ -552,65 +563,11 @@
       }
     }
 
-    // 再生中に requestVideoFrameCallback から実測FPSを推定
-    function measureFpsDuringPlayback(targetMs = 900) {
-      return new Promise((resolve) => {
-        if (typeof video.requestVideoFrameCallback !== "function") {
-          resolve(detectedFps || 60);
-          return;
-        }
-
-        const deltas = [];
-        let lastMediaTime = null;
-        let startWall = null;
-        let done = false;
-        let handle = null;
-
-        const finish = () => {
-          if (done) return;
-          done = true;
-          if (handle !== null && typeof video.cancelVideoFrameCallback === "function") {
-            video.cancelVideoFrameCallback(handle);
-          }
-          if (deltas.length >= 3) {
-            deltas.sort((a, b) => a - b);
-            const medianDelta = deltas[Math.floor(deltas.length / 2)];
-            const fps = snapToCommonFps(1 / medianDelta);
-            detectedFps = fps;
-            updateCropInfo();
-            resolve(fps);
-          } else {
-            resolve(detectedFps || 60);
-          }
-        };
-
-        const onFrame = (now, metadata) => {
-          if (done) return;
-          if (startWall === null) startWall = now;
-          if (lastMediaTime !== null) {
-            const dt = metadata.mediaTime - lastMediaTime;
-            if (dt > 0.001 && dt < 0.5) deltas.push(dt);
-          }
-          lastMediaTime = metadata.mediaTime;
-
-          if (now - startWall >= targetMs || deltas.length >= 30) {
-            finish();
-          } else {
-            handle = video.requestVideoFrameCallback(onFrame);
-          }
-        };
-
-        handle = video.requestVideoFrameCallback(onFrame);
-        setTimeout(finish, targetMs + 600);
-      });
-    }
-
     function loadVideoFile(file) {
       if (!file || !file.type.startsWith("video/")) return;
       if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = URL.createObjectURL(file);
 
-      detectedFps = null;
       video.src = currentObjectUrl;
       video.load();
       uploadArea.style.display = "none";
@@ -659,28 +616,82 @@
       }
     });
 
-    playPauseBtn.addEventListener("click", async () => {
-      if (isExporting) return;
-      if (video.paused) {
-        await video.play();
-        if (!detectedFps) {
-          measureFpsDuringPlayback(800);
-        }
+    fpsInput.addEventListener("input", updateCropInfo);
+
+    // 少し再生して元動画のFPSを自動計測
+    autoFpsBtn.addEventListener("click", async () => {
+      if (isExporting || !video.videoWidth) return;
+      if (typeof video.requestVideoFrameCallback !== "function") {
+        statusText.textContent = "このブラウザはFPS自動計測に非対応です。手動で入力してください。";
+        return;
+      }
+      statusText.textContent = "FPSを計測中...";
+      const prevTime = video.currentTime;
+      const wasPaused = video.paused;
+      video.currentTime = 0;
+      await new Promise((r) => {
+        const onSeeked = () => {
+          video.removeEventListener("seeked", onSeeked);
+          r();
+        };
+        video.addEventListener("seeked", onSeeked);
+      });
+
+      const deltas = [];
+      let lastMediaTime = null;
+      let startWall = null;
+      let done = false;
+
+      await video.play();
+      await new Promise((resolve) => {
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const onFrame = (now, metadata) => {
+          if (done) return;
+          if (startWall === null) startWall = now;
+          if (lastMediaTime !== null) {
+            const dt = metadata.mediaTime - lastMediaTime;
+            if (dt > 0.001 && dt < 0.5) deltas.push(dt);
+          }
+          lastMediaTime = metadata.mediaTime;
+          if (now - startWall >= 900 || deltas.length >= 30 || video.ended) {
+            finish();
+          } else {
+            video.requestVideoFrameCallback(onFrame);
+          }
+        };
+        video.requestVideoFrameCallback(onFrame);
+        setTimeout(finish, 1500);
+      });
+
+      if (wasPaused) video.pause();
+      video.currentTime = prevTime;
+
+      if (deltas.length >= 3) {
+        deltas.sort((a, b) => a - b);
+        const medianDelta = deltas[Math.floor(deltas.length / 2)];
+        const detected = snapToCommonFps(1 / medianDelta);
+        fpsInput.value = detected;
+        updateCropInfo();
+        statusText.textContent = `FPSを ${detected}fps と推定しました。`;
       } else {
-        video.pause();
+        statusText.textContent = "FPSを正確に計測できませんでした。手動で入力してください。";
       }
     });
 
-    video.addEventListener("play", () => {
-      playPauseBtn.textContent = "一時停止";
+    playPauseBtn.addEventListener("click", () => {
+      if (isExporting) return;
+      if (video.paused) video.play();
+      else video.pause();
     });
-    video.addEventListener("pause", () => {
-      playPauseBtn.textContent = "再生";
-    });
+
+    video.addEventListener("play", () => (playPauseBtn.textContent = "一時停止"));
+    video.addEventListener("pause", () => (playPauseBtn.textContent = "再生"));
     video.addEventListener("timeupdate", () => {
-      if (!isExporting) {
-        seekBar.value = video.currentTime;
-      }
+      if (!isExporting) seekBar.value = video.currentTime;
       timeLabel.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
     });
 
@@ -722,9 +733,7 @@
       renderCropBox();
     });
 
-    maxFitBtn.addEventListener("click", () => {
-      fitCropToRatio(currentRatio);
-    });
+    maxFitBtn.addEventListener("click", () => fitCropToRatio(currentRatio));
 
     let dragMode = null;
     let startPointer = { x: 0, y: 0 };
@@ -776,32 +785,36 @@
       renderCropBox();
     });
 
-    cropBox.addEventListener("pointerup", () => {
-      dragMode = null;
-    });
-    cropBox.addEventListener("pointercancel", () => {
-      dragMode = null;
-    });
+    cropBox.addEventListener("pointerup", () => (dragMode = null));
+    cropBox.addEventListener("pointercancel", () => (dragMode = null));
+
+    function seekTo(timeSec) {
+      return new Promise((resolve) => {
+        const clamped = Math.min(Math.max(0, timeSec), Math.max(0, video.duration - 0.001));
+        const onSeeked = () => {
+          video.removeEventListener("seeked", onSeeked);
+          resolve();
+        };
+        video.addEventListener("seeked", onSeeked);
+        video.currentTime = clamped;
+      });
+    }
+
+    function sleep(ms) {
+      return new Promise((r) => setTimeout(r, ms));
+    }
 
     function pickMimeType() {
       const candidates = [
-        "video/webm;codecs=vp9,opus",
-        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9",
+        "video/webm;codecs=vp8",
         "video/webm"
       ];
       return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
     }
 
-    function cleanupExportLoops() {
-      cancelAnimationFrame(animationFrameId);
-      if (rvfcHandle !== null && typeof video.cancelVideoFrameCallback === "function") {
-        video.cancelVideoFrameCallback(rvfcHandle);
-        rvfcHandle = null;
-      }
-    }
-
     exportBtn.addEventListener("click", async () => {
-      if (isExporting || !video.videoWidth) return;
+      if (isExporting || !video.videoWidth || !video.duration) return;
 
       isExporting = true;
       cancelRequested = false;
@@ -810,18 +823,12 @@
       progressWrap.style.display = "block";
       progressBar.style.width = "0%";
       outputPreview.style.display = "none";
-      statusText.textContent = "FPSを確認し、書き出しを開始しています...";
 
       video.pause();
-      video.currentTime = 0;
 
-      await new Promise((resolve) => {
-        const onSeeked = () => {
-          video.removeEventListener("seeked", onSeeked);
-          resolve();
-        };
-        video.addEventListener("seeked", onSeeked);
-      });
+      const fps = getTargetFps();
+      const frameDurationMs = 1000 / fps;
+      const totalFrames = Math.ceil(video.duration * fps);
 
       const scaleX = video.videoWidth / displayRect.w;
       const scaleY = video.videoHeight / displayRect.h;
@@ -833,121 +840,75 @@
       workCanvas.width = sw;
       workCanvas.height = sh;
 
-      const supportsRvfc = typeof video.requestVideoFrameCallback === "function";
-      const targetFps = detectedFps || 60;
-      const canvasStream = supportsRvfc
-        ? workCanvas.captureStream(0)
-        : workCanvas.captureStream(targetFps);
-      const videoTrack = canvasStream.getVideoTracks()[0];
-
-      let sourceStream = null;
-      if (video.captureStream) {
-        sourceStream = video.captureStream();
-      } else if (video.mozCaptureStream) {
-        sourceStream = video.mozCaptureStream();
-      }
-
-      if (sourceStream) {
-        sourceStream.getAudioTracks().forEach((track) => canvasStream.addTrack(track));
-      }
-
+      const stream = workCanvas.captureStream(0);
+      const videoTrack = stream.getVideoTracks()[0];
       const mimeType = pickMimeType();
-      const chunks = [];
-      // 解像度とFPSに応じたビットレート目安（60fps超でブロックノイズを抑える）
-      const pixelRate = sw * sh * targetFps;
+      const pixelRate = sw * sh * fps;
       const videoBitsPerSecond = Math.min(35_000_000, Math.max(6_000_000, Math.round(pixelRate * 0.14)));
 
+      const chunks = [];
       mediaRecorder = mimeType
-        ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond })
-        : new MediaRecorder(canvasStream);
+        ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond })
+        : new MediaRecorder(stream);
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
 
-      mediaRecorder.onstop = () => {
-        cleanupExportLoops();
-        isExporting = false;
-        exportBtn.disabled = false;
-        cancelExportBtn.style.display = "none";
+      const stopPromise = new Promise((resolve) => {
+        mediaRecorder.onstop = () => resolve();
+      });
 
-        if (cancelRequested) {
-          progressWrap.style.display = "none";
-          statusText.textContent = "書き出しを中止しました。";
-          return;
-        }
+      mediaRecorder.start(250);
 
-        const blob = new Blob(chunks, { type: mimeType || "video/webm" });
-        if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
-        outputObjectUrl = URL.createObjectURL(blob);
+      for (let i = 0; i < totalFrames; i++) {
+        if (cancelRequested) break;
 
-        resultVideo.src = outputObjectUrl;
-        downloadLink.href = outputObjectUrl;
-        downloadLink.download = `cropped-${sw}x${sh}-${targetFps}fps.webm`;
-        outputPreview.style.display = "flex";
-        progressBar.style.width = "100%";
-        statusText.textContent = `完了しました！（${sw} × ${sh} / 目標 ${targetFps}fps）`;
-      };
-
-      const frameIntervals = [];
-      let prevMediaTime = null;
-
-      const drawCurrentCrop = () => {
+        const targetTime = i / fps;
+        await seekTo(targetTime);
         ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+
         if (videoTrack && typeof videoTrack.requestFrame === "function") {
           videoTrack.requestFrame();
         }
-        if (video.duration > 0) {
-          const pct = Math.min(100, (video.currentTime / video.duration) * 100);
-          progressBar.style.width = `${pct}%`;
-        }
-      };
 
-      video.onended = () => {
-        if (mediaRecorder && mediaRecorder.state !== "inactive") {
-          mediaRecorder.stop();
-        }
-      };
+        const pct = ((i + 1) / totalFrames) * 100;
+        progressBar.style.width = `${pct}%`;
+        statusText.textContent = `コマ抽出・結合中: ${i + 1} / ${totalFrames} コマ (${fps}fps)`;
 
-      mediaRecorder.start(250);
-      await video.play();
-      statusText.textContent = `書き出し中...（基準 ${targetFps}fps / タブを閉じないでください）`;
-
-      if (supportsRvfc) {
-        const onVideoFrame = (now, metadata) => {
-          if (cancelRequested || video.ended || video.paused) return;
-          if (prevMediaTime !== null) {
-            const dt = metadata.mediaTime - prevMediaTime;
-            if (dt > 0.001 && dt < 0.5) frameIntervals.push(dt);
-            if (frameIntervals.length >= 6) {
-              const sorted = [...frameIntervals].sort((a, b) => a - b);
-              const medianDt = sorted[Math.floor(sorted.length / 2)];
-              detectedFps = snapToCommonFps(1 / medianDt);
-              updateCropInfo();
-            }
-          }
-          prevMediaTime = metadata.mediaTime;
-          drawCurrentCrop();
-          rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
-        };
-        rvfcHandle = video.requestVideoFrameCallback(onVideoFrame);
-      } else {
-        const drawFallback = () => {
-          if (cancelRequested || video.ended || video.paused) return;
-          drawCurrentCrop();
-          animationFrameId = requestAnimationFrame(drawFallback);
-        };
-        drawFallback();
+        // 次フレームまでの間隔を待機してタイムスタンプを維持
+        await sleep(frameDurationMs);
       }
+
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+      await stopPromise;
+
+      isExporting = false;
+      exportBtn.disabled = false;
+      cancelExportBtn.style.display = "none";
+
+      if (cancelRequested) {
+        progressWrap.style.display = "none";
+        statusText.textContent = "書き出しを中止しました。";
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+      if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
+      outputObjectUrl = URL.createObjectURL(blob);
+
+      resultVideo.src = outputObjectUrl;
+      downloadLink.href = outputObjectUrl;
+      downloadLink.download = `cropped-${sw}x${sh}-${fps}fps.webm`;
+      outputPreview.style.display = "flex";
+      progressBar.style.width = "100%";
+      statusText.textContent = `完了！（${totalFrames}コマ / ${sw}×${sh} / ${fps}fps）`;
     });
 
     cancelExportBtn.addEventListener("click", () => {
       cancelRequested = true;
-      cleanupExportLoops();
-      video.pause();
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
-        mediaRecorder.stop();
-      }
     });
   </script>
 </body>
