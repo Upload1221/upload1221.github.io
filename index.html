@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>動画アスペクト比クロッパー</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-hover: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --danger: #f43f5e;
+      --border: #334155;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 40px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    header h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    header p {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 960px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    .upload-area {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background-color 0.2s;
+    }
+
+    .upload-area:hover,
+    .upload-area.dragover {
+      border-color: var(--accent);
+      background-color: rgba(56, 189, 248, 0.08);
+    }
+
+    .upload-area input {
+      display: none;
+    }
+
+    .upload-area .icon {
+      font-size: 2rem;
+      margin-bottom: 8px;
+    }
+
+    .upload-area p {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 4px;
+    }
+
+    .workspace {
+      display: none;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .stage-wrapper {
+      position: relative;
+      width: 100%;
+      background: #020617;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 260px;
+      max-height: 65vh;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .video-container {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+    }
+
+    video {
+      display: block;
+      max-width: 100%;
+      max-height: 65vh;
+      width: auto;
+      height: auto;
+    }
+
+    /* 切り抜き枠オーバーレイ */
+    .crop-box {
+      position: absolute;
+      border: 2px solid var(--accent);
+      box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.65);
+      cursor: move;
+      touch-action: none;
+    }
+
+    /* 三分割グリッド */
+    .crop-box::before,
+    .crop-box::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .crop-box::before {
+      background:
+        linear-gradient(to right, rgba(255,255,255,0.25) 1px, transparent 1px) 33.33% 0 / 33.33% 100% no-repeat,
+        linear-gradient(to bottom, rgba(255,255,255,0.25) 1px, transparent 1px) 0 33.33% / 100% 33.33% no-repeat;
+    }
+
+    .resize-handle {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      background: var(--accent);
+      border: 2px solid #fff;
+      border-radius: 50%;
+      right: -8px;
+      bottom: -8px;
+      cursor: nwse-resize;
+      touch-action: none;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .control-card {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .control-card h2 {
+      font-size: 0.9rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .ratio-buttons {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    button {
+      background: var(--panel-hover);
+      color: var(--text);
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #475569;
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #0f172a;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button.danger {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .custom-ratio {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .custom-ratio input {
+      width: 68px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.85rem;
+    }
+
+    .info-text {
+      font-size: 0.85rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .playback-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .playback-row input[type="range"] {
+      flex: 1;
+      min-width: 120px;
+      accent-color: var(--accent);
+    }
+
+    .progress-bar-wrap {
+      width: 100%;
+      height: 10px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+      display: none;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.1s linear;
+    }
+
+    .status {
+      font-size: 0.85rem;
+      color: var(--accent);
+      min-height: 1.2em;
+    }
+
+    .output-preview {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .output-preview video {
+      max-height: 360px;
+      border-radius: 8px;
+      background: #000;
+    }
+
+    .actions-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    a.download-link {
+      display: inline-block;
+      background: #22c55e;
+      color: #052e16;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.9rem;
+      padding: 9px 16px;
+      border-radius: 8px;
+    }
+
+    a.download-link:hover {
+      background: #16a34a;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>動画アスペクト比クロッパー</h1>
+    <p>動画を指定のアスペクト比で切り抜き、そのままブラウザ上で保存できます（サーバー送信なし）</p>
+  </header>
+
+  <main class="container">
+    <label class="upload-area" id="uploadArea">
+      <input type="file" id="fileInput" accept="video/*" />
+      <div class="icon">🎬</div>
+      <strong>ここをクリック、または動画ファイルをドロップ</strong>
+      <p>MP4 / WebM / MOV などブラウザで再生できる動画</p>
+    </label>
+
+    <section class="workspace" id="workspace">
+      <div class="stage-wrapper" id="stageWrapper">
+        <div class="video-container" id="videoContainer">
+          <video id="video" playsinline crossorigin="anonymous"></video>
+          <div class="crop-box" id="cropBox">
+            <div class="resize-handle" id="resizeHandle"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="playback-row">
+        <button id="playPauseBtn" type="button">再生</button>
+        <input type="range" id="seekBar" min="0" max="100" step="0.01" value="0" />
+        <span id="timeLabel" class="info-text">0:00 / 0:00</span>
+        <button id="changeFileBtn" type="button">別の動画を選択</button>
+      </div>
+
+      <div class="controls-grid">
+        <div class="control-card">
+          <h2>アスペクト比</h2>
+          <div class="ratio-buttons" id="ratioButtons">
+            <button type="button" data-ratio="free">自由</button>
+            <button type="button" data-ratio="16/9" class="active">16:9</button>
+            <button type="button" data-ratio="9/16">9:16</button>
+            <button type="button" data-ratio="1/1">1:1</button>
+            <button type="button" data-ratio="4/3">4:3</button>
+            <button type="button" data-ratio="4/5">4:5</button>
+            <button type="button" data-ratio="21/9">21:9</button>
+          </div>
+          <div class="custom-ratio">
+            <input type="number" id="customW" min="1" placeholder="幅" value="16" />
+            <span>:</span>
+            <input type="number" id="customH" min="1" placeholder="高さ" value="9" />
+            <button type="button" id="applyCustomRatio">適用</button>
+          </div>
+        </div>
+
+        <div class="control-card">
+          <h2>切り抜き情報 & 出力</h2>
+          <div class="info-text" id="cropInfo">元サイズ: - × - / 切り抜き: - × -</div>
+          <div class="actions-row">
+            <button type="button" id="centerBtn">中央に配置</button>
+            <button type="button" id="maxFitBtn">最大サイズ</button>
+          </div>
+          <div class="actions-row">
+            <button type="button" id="exportBtn" class="primary">切り抜いて書き出し</button>
+            <button type="button" id="cancelExportBtn" class="danger" style="display:none;">中止</button>
+          </div>
+          <div class="progress-bar-wrap" id="progressWrap">
+            <div class="progress-bar" id="progressBar"></div>
+          </div>
+          <div class="status" id="statusText"></div>
+        </div>
+      </div>
+
+      <div class="output-preview" id="outputPreview">
+        <h2>書き出し結果</h2>
+        <video id="resultVideo" controls playsinline></video>
+        <div class="actions-row">
+          <a id="downloadLink" class="download-link" download="cropped-video.webm">動画をダウンロード</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <canvas id="workCanvas" style="display:none;"></canvas>
+
+  <script>
+    const uploadArea = document.getElementById("uploadArea");
+    const fileInput = document.getElementById("fileInput");
+    const workspace = document.getElementById("workspace");
+    const videoContainer = document.getElementById("videoContainer");
+    const video = document.getElementById("video");
+    const cropBox = document.getElementById("cropBox");
+    const resizeHandle = document.getElementById("resizeHandle");
+
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const seekBar = document.getElementById("seekBar");
+    const timeLabel = document.getElementById("timeLabel");
+    const changeFileBtn = document.getElementById("changeFileBtn");
+
+    const ratioButtons = document.querySelectorAll("#ratioButtons button");
+    const customW = document.getElementById("customW");
+    const customH = document.getElementById("customH");
+    const applyCustomRatio = document.getElementById("applyCustomRatio");
+
+    const cropInfo = document.getElementById("cropInfo");
+    const centerBtn = document.getElementById("centerBtn");
+    const maxFitBtn = document.getElementById("maxFitBtn");
+    const exportBtn = document.getElementById("exportBtn");
+    const cancelExportBtn = document.getElementById("cancelExportBtn");
+    const progressWrap = document.getElementById("progressWrap");
+    const progressBar = document.getElementById("progressBar");
+    const statusText = document.getElementById("statusText");
+
+    const outputPreview = document.getElementById("outputPreview");
+    const resultVideo = document.getElementById("resultVideo");
+    const downloadLink = document.getElementById("downloadLink");
+    const workCanvas = document.getElementById("workCanvas");
+    const ctx = workCanvas.getContext("2d");
+
+    // 状態管理（表示座標ベース）
+    let currentRatio = 16 / 9; // null の場合は自由比率
+    let crop = { x: 0, y: 0, w: 100, h: 100 };
+    let displayRect = { w: 1, h: 1 };
+    let isExporting = false;
+    let cancelRequested = false;
+    let mediaRecorder = null;
+    let animationFrameId = null;
+    let currentObjectUrl = null;
+    let outputObjectUrl = null;
+
+    function formatTime(sec) {
+      if (!isFinite(sec)) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
+
+    function updateCropInfo() {
+      if (!video.videoWidth || !displayRect.w) return;
+      const scaleX = video.videoWidth / displayRect.w;
+      const scaleY = video.videoHeight / displayRect.h;
+      const rx = Math.round(crop.x * scaleX);
+      const ry = Math.round(crop.y * scaleY);
+      const rw = Math.max(2, Math.round(crop.w * scaleX));
+      const rh = Math.max(2, Math.round(crop.h * scaleY));
+      cropInfo.textContent =
+        `元サイズ: ${video.videoWidth} × ${video.videoHeight} / 切り抜き: ${rw} × ${rh} (位置: ${rx}, ${ry})`;
+    }
+
+    function renderCropBox() {
+      cropBox.style.left = `${crop.x}px`;
+      cropBox.style.top = `${crop.y}px`;
+      cropBox.style.width = `${crop.w}px`;
+      cropBox.style.height = `${crop.h}px`;
+      updateCropInfo();
+    }
+
+    function clampCrop() {
+      crop.w = Math.max(30, Math.min(crop.w, displayRect.w));
+      crop.h = Math.max(30, Math.min(crop.h, displayRect.h));
+      crop.x = Math.max(0, Math.min(crop.x, displayRect.w - crop.w));
+      crop.y = Math.max(0, Math.min(crop.y, displayRect.h - crop.h));
+    }
+
+    function fitCropToRatio(ratio) {
+      const dw = displayRect.w;
+      const dh = displayRect.h;
+      if (!dw || !dh) return;
+
+      if (ratio === null) {
+        clampCrop();
+        renderCropBox();
+        return;
+      }
+
+      let w = dw;
+      let h = w / ratio;
+      if (h > dh) {
+        h = dh;
+        w = h * ratio;
+      }
+      crop.w = w;
+      crop.h = h;
+      crop.x = (dw - w) / 2;
+      crop.y = (dh - h) / 2;
+      clampCrop();
+      renderCropBox();
+    }
+
+    function syncDisplayRect() {
+      const prevW = displayRect.w;
+      const prevH = displayRect.h;
+      const rect = video.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      displayRect.w = rect.width;
+      displayRect.h = rect.height;
+
+      if (prevW > 1 && prevH > 1) {
+        const sx = displayRect.w / prevW;
+        const sy = displayRect.h / prevH;
+        crop.x *= sx;
+        crop.y *= sy;
+        crop.w *= sx;
+        crop.h *= sy;
+        clampCrop();
+        renderCropBox();
+      } else {
+        fitCropToRatio(currentRatio);
+      }
+    }
+
+    function loadVideoFile(file) {
+      if (!file || !file.type.startsWith("video/")) return;
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = URL.createObjectURL(file);
+
+      video.src = currentObjectUrl;
+      video.load();
+      uploadArea.style.display = "none";
+      workspace.style.display = "flex";
+      outputPreview.style.display = "none";
+      statusText.textContent = "";
+      displayRect = { w: 1, h: 1 };
+    }
+
+    fileInput.addEventListener("change", (e) => {
+      if (e.target.files[0]) loadVideoFile(e.target.files[0]);
+    });
+
+    changeFileBtn.addEventListener("click", () => {
+      if (isExporting) return;
+      fileInput.value = "";
+      fileInput.click();
+    });
+
+    // ドラッグ＆ドロップ
+    uploadArea.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      uploadArea.classList.add("dragover");
+    });
+    uploadArea.addEventListener("dragleave", () => {
+      uploadArea.classList.remove("dragover");
+    });
+    uploadArea.addEventListener("drop", (e) => {
+      e.preventDefault();
+      uploadArea.classList.remove("dragover");
+      const file = e.dataTransfer.files[0];
+      if (file) loadVideoFile(file);
+    });
+
+    video.addEventListener("loadedmetadata", () => {
+      seekBar.max = video.duration || 0;
+      timeLabel.textContent = `0:00 / ${formatTime(video.duration)}`;
+      requestAnimationFrame(() => {
+        syncDisplayRect();
+        fitCropToRatio(currentRatio);
+      });
+    });
+
+    window.addEventListener("resize", () => {
+      if (workspace.style.display === "flex") {
+        syncDisplayRect();
+      }
+    });
+
+    // 再生コントロール
+    playPauseBtn.addEventListener("click", () => {
+      if (isExporting) return;
+      if (video.paused) {
+        video.play();
+      } else {
+        video.pause();
+      }
+    });
+
+    video.addEventListener("play", () => {
+      playPauseBtn.textContent = "一時停止";
+    });
+    video.addEventListener("pause", () => {
+      playPauseBtn.textContent = "再生";
+    });
+    video.addEventListener("timeupdate", () => {
+      if (!isExporting) {
+        seekBar.value = video.currentTime;
+      }
+      timeLabel.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+    });
+
+    seekBar.addEventListener("input", () => {
+      if (isExporting) return;
+      video.currentTime = parseFloat(seekBar.value);
+    });
+
+    // アスペクト比ボタン
+    ratioButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ratioButtons.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const val = btn.dataset.ratio;
+        if (val === "free") {
+          currentRatio = null;
+        } else {
+          const [w, h] = val.split("/").map(Number);
+          currentRatio = w / h;
+          customW.value = w;
+          customH.value = h;
+        }
+        fitCropToRatio(currentRatio);
+      });
+    });
+
+    applyCustomRatio.addEventListener("click", () => {
+      const w = parseFloat(customW.value);
+      const h = parseFloat(customH.value);
+      if (!w || !h || w <= 0 || h <= 0) return;
+      ratioButtons.forEach((b) => b.classList.remove("active"));
+      currentRatio = w / h;
+      fitCropToRatio(currentRatio);
+    });
+
+    centerBtn.addEventListener("click", () => {
+      crop.x = (displayRect.w - crop.w) / 2;
+      crop.y = (displayRect.h - crop.h) / 2;
+      clampCrop();
+      renderCropBox();
+    });
+
+    maxFitBtn.addEventListener("click", () => {
+      fitCropToRatio(currentRatio);
+    });
+
+    // クロップ枠のドラッグ移動・リサイズ
+    let dragMode = null; // "move" | "resize"
+    let startPointer = { x: 0, y: 0 };
+    let startCrop = { x: 0, y: 0, w: 0, h: 0 };
+
+    cropBox.addEventListener("pointerdown", (e) => {
+      if (isExporting) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragMode = e.target === resizeHandle ? "resize" : "move";
+      startPointer = { x: e.clientX, y: e.clientY };
+      startCrop = { ...crop };
+      cropBox.setPointerCapture(e.pointerId);
+    });
+
+    cropBox.addEventListener("pointermove", (e) => {
+      if (!dragMode) return;
+      const dx = e.clientX - startPointer.x;
+      const dy = e.clientY - startPointer.y;
+
+      if (dragMode === "move") {
+        crop.x = startCrop.x + dx;
+        crop.y = startCrop.y + dy;
+        clampCrop();
+      } else if (dragMode === "resize") {
+        let newW = startCrop.w + dx;
+        let newH = startCrop.h + dy;
+
+        if (currentRatio !== null) {
+          newH = newW / currentRatio;
+          if (startCrop.x + newW > displayRect.w) {
+            newW = displayRect.w - startCrop.x;
+            newH = newW / currentRatio;
+          }
+          if (startCrop.y + newH > displayRect.h) {
+            newH = displayRect.h - startCrop.y;
+            newW = newH * currentRatio;
+          }
+          if (newW < 30 || newH < 30) return;
+        } else {
+          newW = Math.max(30, Math.min(newW, displayRect.w - startCrop.x));
+          newH = Math.max(30, Math.min(newH, displayRect.h - startCrop.y));
+        }
+
+        crop.w = newW;
+        crop.h = newH;
+      }
+
+      renderCropBox();
+    });
+
+    cropBox.addEventListener("pointerup", () => {
+      dragMode = null;
+    });
+    cropBox.addEventListener("pointercancel", () => {
+      dragMode = null;
+    });
+
+    // 書き出し（MediaRecorder）
+    function pickMimeType() {
+      const candidates = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm"
+      ];
+      return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    exportBtn.addEventListener("click", async () => {
+      if (isExporting || !video.videoWidth) return;
+
+      isExporting = true;
+      cancelRequested = false;
+      exportBtn.disabled = true;
+      cancelExportBtn.style.display = "inline-block";
+      progressWrap.style.display = "block";
+      progressBar.style.width = "0%";
+      outputPreview.style.display = "none";
+      statusText.textContent = "書き出し中... 動画の長さと同じ時間だけかかります（タブを閉じないでください）";
+
+      video.pause();
+      video.currentTime = 0;
+
+      await new Promise((resolve) => {
+        const onSeeked = () => {
+          video.removeEventListener("seeked", onSeeked);
+          resolve();
+        };
+        video.addEventListener("seeked", onSeeked);
+      });
+
+      const scaleX = video.videoWidth / displayRect.w;
+      const scaleY = video.videoHeight / displayRect.h;
+      const sx = Math.round(crop.x * scaleX);
+      const sy = Math.round(crop.y * scaleY);
+      const sw = Math.max(2, Math.round(crop.w * scaleX));
+      const sh = Math.max(2, Math.round(crop.h * scaleY));
+
+      workCanvas.width = sw;
+      workCanvas.height = sh;
+
+      const canvasStream = workCanvas.captureStream(30);
+
+      // 元動画の音声トラックがあれば追加
+      let sourceStream = null;
+      if (video.captureStream) {
+        sourceStream = video.captureStream();
+      } else if (video.mozCaptureStream) {
+        sourceStream = video.mozCaptureStream();
+      }
+
+      if (sourceStream) {
+        const audioTracks = sourceStream.getAudioTracks();
+        audioTracks.forEach((track) => canvasStream.addTrack(track));
+      }
+
+      const mimeType = pickMimeType();
+      const chunks = [];
+      mediaRecorder = mimeType
+        ? new MediaRecorder(canvasStream, { mimeType, videoBitsPerSecond: 6_000_000 })
+        : new MediaRecorder(canvasStream);
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = () => {
+        cancelAnimationFrame(animationFrameId);
+        isExporting = false;
+        exportBtn.disabled = false;
+        cancelExportBtn.style.display = "none";
+
+        if (cancelRequested) {
+          progressWrap.style.display = "none";
+          statusText.textContent = "書き出しを中止しました。";
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: mimeType || "video/webm" });
+        if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
+        outputObjectUrl = URL.createObjectURL(blob);
+
+        resultVideo.src = outputObjectUrl;
+        downloadLink.href = outputObjectUrl;
+        downloadLink.download = `cropped-${sw}x${sh}.webm`;
+        outputPreview.style.display = "flex";
+        progressBar.style.width = "100%";
+        statusText.textContent = `完了しました！（${sw} × ${sh}）`;
+      };
+
+      function drawFrame() {
+        if (cancelRequested) {
+          video.pause();
+          if (mediaRecorder && mediaRecorder.state !== "inactive") {
+            mediaRecorder.stop();
+          }
+          return;
+        }
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+        if (video.duration > 0) {
+          const pct = Math.min(100, (video.currentTime / video.duration) * 100);
+          progressBar.style.width = `${pct}%`;
+        }
+        if (!video.ended && !video.paused) {
+          animationFrameId = requestAnimationFrame(drawFrame);
+        }
+      }
+
+      video.onended = () => {
+        if (mediaRecorder && mediaRecorder.state !== "inactive") {
+          mediaRecorder.stop();
+        }
+      };
+
+      mediaRecorder.start();
+      await video.play();
+      drawFrame();
+    });
+
+    cancelExportBtn.addEventListener("click", () => {
+      cancelRequested = true;
+      video.pause();
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+    });
+  </script>
+</body>
+</html>
