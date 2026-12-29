@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>動画アスペクト比クロッパー（省メモリ・FPS固定）</title>
+  <title>動画アスペクト比クロッパー（MP4直接出力・省メモリ）</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -200,8 +200,8 @@
 </head>
 <body>
   <header>
-    <h1>動画アスペクト比クロッパー（省メモリ・FPS固定）</h1>
-    <p>フレームを溜め込まず逐次エンコードするため、メモリ不足を防ぎつつ元の長さを維持します</p>
+    <h1>動画アスペクト比クロッパー（MP4直接出力）</h1>
+    <p>H.264 / MP4 で逐次エンコードし、変換なしで保存できます（無音・FPS固定）</p>
   </header>
 
   <main class="container">
@@ -263,7 +263,7 @@
             <button type="button" id="maxFitBtn">最大サイズ</button>
           </div>
           <div class="actions-row">
-            <button type="button" id="exportBtn" class="primary">省メモリ書き出し（無音）</button>
+            <button type="button" id="exportBtn" class="primary">MP4で書き出し（無音）</button>
             <button type="button" id="cancelExportBtn" class="danger" style="display:none;">中止</button>
           </div>
           <div class="progress-bar-wrap" id="progressWrap">
@@ -277,7 +277,7 @@
         <h2>書き出し結果</h2>
         <video id="resultVideo" controls playsinline></video>
         <div class="actions-row">
-          <a id="downloadLink" class="download-link" download="cropped-video.webm">動画をダウンロード</a>
+          <a id="downloadLink" class="download-link" download="cropped-video.mp4">MP4をダウンロード</a>
         </div>
       </div>
     </section>
@@ -542,160 +542,246 @@
       });
     }
 
-    // 最小限の WebM (VP8/VP9) 書き出し用ライター（SimpleBlockベース）
-    function createSimpleWebmMuxer(width, height, fps, codecId) {
-      const clusters = [];
-      let currentCluster = null;
-      let clusterStartMs = 0;
+    // 最小限の Fragmented MP4 (fMP4) ライタ（H.264 AnnexB/AVCC対応）
+    function createFragmentedMp4Muxer(width, height, fps) {
+      const timescale = 90000;
+      const defaultSampleDuration = Math.max(1, Math.round(timescale / fps));
+      const fragments = [];
+      let avcC = null;
+      let sequenceNumber = 1;
+      let pendingSamples = [];
+      let baseDecodeTime = 0;
 
-      function encodeVint(val, length) {
-        const buf = new Uint8Array(length);
-        let v = val;
-        for (let i = length - 1; i >= 0; i--) {
-          buf[i] = v & 0xff;
-          v = Math.floor(v / 256);
-        }
-        buf[0] |= 1 << (8 - length);
-        return buf;
+      function u32(v) {
+        return new Uint8Array([(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
       }
-
-      function encodeElement(idBytes, dataBytes) {
-        const sizeBytes = encodeVint(dataBytes.length, 4);
-        const out = new Uint8Array(idBytes.length + sizeBytes.length + dataBytes.length);
-        out.set(idBytes, 0);
-        out.set(sizeBytes, idBytes.length);
-        out.set(dataBytes, idBytes.length + sizeBytes.length);
-        return out;
+      function u16(v) {
+        return new Uint8Array([(v >>> 8) & 255, v & 255]);
       }
-
-      function concat(parts) {
-        const total = parts.reduce((s, p) => s + p.length, 0);
-        const out = new Uint8Array(total);
-        let offset = 0;
-        for (const p of parts) { out.set(p, offset); offset += p.length; }
-        return out;
-      }
-
-      function float64(num) {
-        const buf = new ArrayBuffer(8);
-        new DataView(buf).setFloat64(0, num, false);
-        return new Uint8Array(buf);
-      }
-
-      function uintBytes(val) {
-        const arr = [];
-        let v = Math.floor(val);
-        do { arr.unshift(v & 0xff); v = Math.floor(v / 256); } while (v > 0);
-        return new Uint8Array(arr);
-      }
-
-      function strBytes(s) {
+      function ascii(s) {
         return new TextEncoder().encode(s);
+      }
+      function concat(parts) {
+        const total = parts.reduce((a, b) => a + b.length, 0);
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const p of parts) { out.set(p, off); off += p.length; }
+        return out;
+      }
+      function box(type, ...children) {
+        const body = concat(children);
+        return concat([u32(body.length + 8), ascii(type), body]);
+      }
+
+      // AnnexB (00 00 00 01 / 00 00 01) を AVCC (4バイト長プレフィックス) に変換
+      function annexBToAvcc(data) {
+        const nals = [];
+        let i = 0;
+        while (i < data.length) {
+          let scLen = 0;
+          if (i + 3 < data.length && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 1) {
+            scLen = 4;
+          } else if (i + 2 < data.length && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
+            scLen = 3;
+          } else {
+            i++;
+            continue;
+          }
+          const start = i + scLen;
+          let next = start;
+          while (next < data.length) {
+            if ((next + 3 < data.length && data[next] === 0 && data[next + 1] === 0 && data[next + 2] === 0 && data[next + 3] === 1) ||
+                (next + 2 < data.length && data[next] === 0 && data[next + 1] === 0 && data[next + 2] === 1)) {
+              break;
+            }
+            next++;
+          }
+          const nal = data.subarray(start, next);
+          if (nal.length > 0) nals.push(nal);
+          i = next;
+        }
+        if (nals.length === 0) return data;
+        const parts = [];
+        for (const nal of nals) {
+          parts.push(u32(nal.length), nal);
+        }
+        return concat(parts);
+      }
+
+      function buildAvcCDecoderConfig(meta) {
+        if (meta && meta.description) {
+          const desc = meta.description instanceof ArrayBuffer
+            ? new Uint8Array(meta.description)
+            : new Uint8Array(meta.description.buffer, meta.description.byteOffset, meta.description.byteLength);
+          return box("avcC", desc);
+        }
+        return null;
+      }
+
+      function flushFragment() {
+        if (pendingSamples.length === 0 || !avcC) return;
+
+        const sampleCount = pendingSamples.length;
+        const mdatPayload = concat(pendingSamples.map((s) => s.data));
+        const mdatSize = mdatPayload.length + 8;
+
+        // trun サイズを事前計算（data_offset を moof 先頭からの相対位置で設定）
+        const trunHeaderSize = 12 + sampleCount * 16;
+        // mfhd(16) + tfhd(16) + tfdt(20) + trun(8 + trunHeaderSize)
+        const moofBodySize = 16 + 16 + 20 + 8 + trunHeaderSize;
+        const moofSize = moofBodySize + 8;
+
+        const mfhd = box("mfhd", u32(0), u32(sequenceNumber++));
+        const tfhd = box("tfhd", u32(0x020000), u32(1)); // default-base-is-moof
+        const tfdt = box("tfdt", u32(0x01000000), u32(0), u32(baseDecodeTime));
+
+        const trunEntries = [];
+        for (const s of pendingSamples) {
+          const flags = s.isKey ? 0x02000000 : 0x01010000;
+          trunEntries.push(
+            u32(s.duration),
+            u32(s.data.length),
+            u32(flags),
+            u32(0)
+          );
+        }
+        const dataOffset = moofSize + 8; // moof全体 + mdatヘッダ(8)
+        const trun = box(
+          "trun",
+          u32(0x000f01), // data-offset, first-sample-flags, sample-duration, sample-size, sample-flags
+          u32(sampleCount),
+          u32(dataOffset),
+          ...trunEntries
+        );
+
+        const traf = box("traf", tfhd, tfdt, trun);
+        const moof = box("moof", mfhd, traf);
+        const mdat = concat([u32(mdatSize), ascii("mdat"), mdatPayload]);
+
+        fragments.push(moof, mdat);
+
+        for (const s of pendingSamples) baseDecodeTime += s.duration;
+        pendingSamples = [];
       }
 
       function addChunk(chunk, meta) {
-        const timestampMs = Math.round(chunk.timestamp / 1000);
-        const data = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(data);
+        if (!avcC && meta && meta.decoderConfig) {
+          avcC = buildAvcCDecoderConfig(meta.decoderConfig);
+        }
+        const raw = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(raw);
+        const data = (raw[0] === 0 && raw[1] === 0 && (raw[2] === 1 || (raw[2] === 0 && raw[3] === 1)))
+          ? annexBToAvcc(raw)
+          : raw;
+
+        const duration = chunk.duration
+          ? Math.max(1, Math.round((chunk.duration / 1_000_000) * timescale))
+          : defaultSampleDuration;
 
         const isKey = chunk.type === "key";
-        if (!currentCluster || isKey) {
-          if (currentCluster) {
-            clusters.push(encodeElement(
-              new Uint8Array([0x1f, 0x43, 0xb6, 0x75]),
-              concat([encodeElement(new Uint8Array([0xe7]), uintBytes(clusterStartMs)), ...currentCluster])
-            ));
-          }
-          clusterStartMs = timestampMs;
-          currentCluster = [];
+        if (isKey && pendingSamples.length > 0) {
+          flushFragment();
         }
-
-        const relTime = Math.max(0, Math.min(32767, timestampMs - clusterStartMs));
-        const header = new Uint8Array(4);
-        header[0] = 0x81; // Track 1
-        header[1] = (relTime >> 8) & 0xff;
-        header[2] = relTime & 0xff;
-        header[3] = isKey ? 0x80 : 0x00;
-
-        const blockPayload = concat([header, data]);
-        currentCluster.push(encodeElement(new Uint8Array([0xa3]), blockPayload));
+        pendingSamples.push({ data, duration, isKey });
       }
 
       function finalize(durationSec) {
-        if (currentCluster) {
-          clusters.push(encodeElement(
-            new Uint8Array([0x1f, 0x43, 0xb6, 0x75]),
-            concat([encodeElement(new Uint8Array([0xe7]), uintBytes(clusterStartMs)), ...currentCluster])
-          ));
-        }
+        flushFragment();
 
-        const ebml = encodeElement(
-          new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]),
-          concat([
-            encodeElement(new Uint8Array([0x42, 0x86]), new Uint8Array([1])),
-            encodeElement(new Uint8Array([0x42, 0xf7]), new Uint8Array([1])),
-            encodeElement(new Uint8Array([0x42, 0xf2]), new Uint8Array([4])),
-            encodeElement(new Uint8Array([0x42, 0xf3]), new Uint8Array([8])),
-            encodeElement(new Uint8Array([0x42, 0x82]), strBytes("webm")),
-            encodeElement(new Uint8Array([0x42, 0x87]), new Uint8Array([2])),
-            encodeElement(new Uint8Array([0x42, 0x85]), new Uint8Array([2]))
-          ])
+        const ftyp = box(
+          "ftyp",
+          ascii("iso5"),
+          u32(0x00000200),
+          ascii("iso5"),
+          ascii("iso6"),
+          ascii("mp41")
         );
 
-        const info = encodeElement(
-          new Uint8Array([0x15, 0x49, 0xa9, 0x66]),
-          concat([
-            encodeElement(new Uint8Array([0x2a, 0xd7, 0xb1]), uintBytes(1_000_000)),
-            encodeElement(new Uint8Array([0x4d, 0x80]), strBytes("shirasu-cropper")),
-            encodeElement(new Uint8Array([0x57, 0x41]), strBytes("shirasu-cropper")),
-            encodeElement(new Uint8Array([0x44, 0x89]), float64(durationSec * 1000))
-          ])
+        const durTicks = Math.max(1, Math.round(durationSec * timescale));
+        const mvhd = box(
+          "mvhd",
+          u32(0), u32(0), u32(0),
+          u32(timescale),
+          u32(durTicks),
+          u32(0x00010000), u16(0x0100), new Uint8Array(10),
+          u32(0x00010000), u32(0), u32(0), u32(0), u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000),
+          new Uint8Array(24),
+          u32(2)
         );
 
-        const videoEntry = concat([
-          encodeElement(new Uint8Array([0xe0]), uintBytes(width)),
-          encodeElement(new Uint8Array([0xba]), uintBytes(height))
+        const tkhd = box(
+          "tkhd",
+          u32(0x000007),
+          u32(0), u32(0), u32(1), u32(0),
+          u32(durTicks),
+          new Uint8Array(8), u16(0), u16(0), u16(0), u16(0),
+          u32(0x00010000), u32(0), u32(0), u32(0), u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000),
+          u32(width << 16), u32(height << 16)
+        );
+
+        const mdhd = box(
+          "mdhd",
+          u32(0), u32(0), u32(0),
+          u32(timescale),
+          u32(durTicks),
+          u16(0x55c4), u16(0)
+        );
+        const hdlr = box("hdlr", u32(0), u32(0), ascii("vide"), new Uint8Array(12), ascii("VideoHandler\0"));
+
+        const visualSampleEntry = concat([
+          new Uint8Array(6), u16(1),
+          new Uint8Array(16),
+          u16(width), u16(height),
+          u32(0x00480000), u32(0x00480000),
+          u32(0), u16(1),
+          new Uint8Array(32),
+          u16(0x0018), u16(0xffff),
+          avcC || new Uint8Array(0)
         ]);
+        const stsd = box("stsd", u32(0), u32(1), box("avc1", visualSampleEntry));
+        const stbl = box("stbl", stsd, box("stts", u32(0), u32(0)), box("stsc", u32(0), u32(0)), box("stco", u32(0), u32(0)));
+        const minf = box("minf", box("vmhd", u32(0x000001), new Uint8Array(8)), box("dinf", box("dref", u32(0), u32(1), box("url ", u32(0x000001)))), stbl);
+        const mdia = box("mdia", mdhd, hdlr, minf);
+        const trak = box("trak", tkhd, mdia);
 
-        const trackEntry = encodeElement(
-          new Uint8Array([0xae]),
-          concat([
-            encodeElement(new Uint8Array([0xd7]), new Uint8Array([1])),
-            encodeElement(new Uint8Array([0x73, 0xc5]), uintBytes(1)),
-            encodeElement(new Uint8Array([0x83]), new Uint8Array([1])),
-            encodeElement(new Uint8Array([0x86]), strBytes(codecId)),
-            encodeElement(new Uint8Array([0xe0]), videoEntry)
-          ])
-        );
+        const mvex = box("mvex", box("trex", u32(0), u32(1), u32(1), u32(0), u32(0)));
+        const moov = box("moov", mvhd, trak, mvex);
 
-        const tracks = encodeElement(new Uint8Array([0x16, 0x54, 0xae, 0x6b]), trackEntry);
-        const segment = encodeElement(new Uint8Array([0x18, 0x53, 0x80, 0x67]), concat([info, tracks, ...clusters]));
-        return new Blob([concat([ebml, segment])], { type: "video/webm" });
+        return new Blob([concat([ftyp, moov, ...fragments])], { type: "video/mp4" });
       }
 
       return { addChunk, finalize };
     }
 
-    async function exportWithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames) {
+    async function pickH264Codec(width, height, fps, bitrate) {
       const candidates = [
-        { codec: "vp8", muxCodec: "V_VP8" },
-        { codec: "vp09.00.10.08", muxCodec: "V_VP9" }
+        "avc1.42E01E",
+        "avc1.42001F",
+        "avc1.4D401F",
+        "avc1.640028"
       ];
-
-      let chosen = null;
-      for (const c of candidates) {
-        const support = await VideoEncoder.isConfigSupported({
-          codec: c.codec,
-          width: outW,
-          height: outH,
-          bitrate: Math.min(25_000_000, Math.max(3_000_000, Math.round(outW * outH * fps * 0.12))),
-          framerate: fps
-        });
-        if (support.supported) { chosen = c; break; }
+      for (const codec of candidates) {
+        try {
+          const res = await VideoEncoder.isConfigSupported({
+            codec,
+            width,
+            height,
+            bitrate,
+            framerate: fps,
+            avc: { format: "avc" }
+          });
+          if (res.supported) return codec;
+        } catch (_) {}
       }
-      if (!chosen) return null;
+      return null;
+    }
 
-      const muxer = createSimpleWebmMuxer(outW, outH, fps, chosen.muxCodec);
+    async function exportMp4WithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames) {
+      const bitrate = Math.min(25_000_000, Math.max(3_000_000, Math.round(outW * outH * fps * 0.12)));
+      const codec = await pickH264Codec(outW, outH, fps, bitrate);
+      if (!codec) return null;
+
+      const muxer = createFragmentedMp4Muxer(outW, outH, fps);
       let encoderError = null;
 
       const encoder = new VideoEncoder({
@@ -704,11 +790,12 @@
       });
 
       encoder.configure({
-        codec: chosen.codec,
+        codec,
         width: outW,
         height: outH,
-        bitrate: Math.min(25_000_000, Math.max(3_000_000, Math.round(outW * outH * fps * 0.12))),
-        framerate: fps
+        bitrate,
+        framerate: fps,
+        avc: { format: "avc" }
       });
 
       for (let i = 0; i < totalFrames; i++) {
@@ -722,13 +809,12 @@
         encoder.encode(frame, { keyFrame: i % Math.round(fps * 2) === 0 });
         frame.close();
 
-        // エンコーダのキューが溜まりすぎないように待機
         while (encoder.encodeQueueSize > 6 && !cancelRequested) {
           await new Promise((r) => setTimeout(r, 4));
         }
 
         progressBar.style.width = `${((i + 1) / totalFrames) * 100}%`;
-        statusText.textContent = `逐次エンコード中: ${i + 1} / ${totalFrames} コマ (${fps}fps)`;
+        statusText.textContent = `MP4エンコード中 (${codec}): ${i + 1} / ${totalFrames} コマ (${fps}fps)`;
       }
 
       await encoder.flush();
@@ -766,7 +852,7 @@
 
       let blob = null;
       if (typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined") {
-        blob = await exportWithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames);
+        blob = await exportMp4WithWebCodecs(sx, sy, sw, sh, outW, outH, fps, totalFrames);
       }
 
       isExporting = false;
@@ -777,7 +863,7 @@
         progressWrap.style.display = "none";
         statusText.textContent = cancelRequested
           ? "書き出しを中止しました。"
-          : "このブラウザは WebCodecs 書き出しに非対応です（出力倍率を 0.5 に下げるか、Chrome/Edge でお試しください）。";
+          : "このブラウザは H.264 / MP4 の WebCodecs 書き出しに非対応です（出力倍率を下げるか、別ブラウザでお試しください）。";
         return;
       }
 
@@ -785,10 +871,10 @@
       outputObjectUrl = URL.createObjectURL(blob);
       resultVideo.src = outputObjectUrl;
       downloadLink.href = outputObjectUrl;
-      downloadLink.download = `cropped-${outW}x${outH}-${fps}fps.webm`;
+      downloadLink.download = `cropped-${outW}x${outH}-${fps}fps.mp4`;
       outputPreview.style.display = "flex";
       progressBar.style.width = "100%";
-      statusText.textContent = `完了！（${totalFrames}コマ / ${outW}×${outH} / ${fps}fps / 約${(totalFrames / fps).toFixed(2)}秒）`;
+      statusText.textContent = `MP4完了！（${totalFrames}コマ / ${outW}×${outH} / ${fps}fps / 約${(totalFrames / fps).toFixed(2)}秒）`;
     });
 
     cancelExportBtn.addEventListener("click", () => {
