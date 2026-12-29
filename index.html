@@ -331,7 +331,7 @@
 <body>
   <header>
     <h1>動画アスペクト比クロッパー（全コマ抽出方式）</h1>
-    <p>1コマずつ正確にシークして切り抜き、指定FPSで無音動画として再構築します</p>
+    <p>全コマを抽出してから正確なFPS間隔で動画化するため、元の長さがズレません</p>
   </header>
 
   <main class="container">
@@ -618,7 +618,6 @@
 
     fpsInput.addEventListener("input", updateCropInfo);
 
-    // 少し再生して元動画のFPSを自動計測
     autoFpsBtn.addEventListener("click", async () => {
       if (isExporting || !video.videoWidth) return;
       if (typeof video.requestVideoFrameCallback !== "function") {
@@ -628,14 +627,7 @@
       statusText.textContent = "FPSを計測中...";
       const prevTime = video.currentTime;
       const wasPaused = video.paused;
-      video.currentTime = 0;
-      await new Promise((r) => {
-        const onSeeked = () => {
-          video.removeEventListener("seeked", onSeeked);
-          r();
-        };
-        video.addEventListener("seeked", onSeeked);
-      });
+      await seekTo(0);
 
       const deltas = [];
       let lastMediaTime = null;
@@ -800,10 +792,6 @@
       });
     }
 
-    function sleep(ms) {
-      return new Promise((r) => setTimeout(r, ms));
-    }
-
     function pickMimeType() {
       const candidates = [
         "video/webm;codecs=vp9",
@@ -811,6 +799,13 @@
         "video/webm"
       ];
       return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    function releaseFrames(frames) {
+      for (const bmp of frames) {
+        if (bmp && typeof bmp.close === "function") bmp.close();
+      }
+      frames.length = 0;
     }
 
     exportBtn.addEventListener("click", async () => {
@@ -840,6 +835,39 @@
       workCanvas.width = sw;
       workCanvas.height = sh;
 
+      // ===== ステップ1：全コマを先に抽出してメモリへ保持（録画時間はまだ消費しない） =====
+      const frames = [];
+      try {
+        for (let i = 0; i < totalFrames; i++) {
+          if (cancelRequested) break;
+          await seekTo(i / fps);
+          const bmp = await createImageBitmap(video, sx, sy, sw, sh);
+          frames.push(bmp);
+
+          const pct = ((i + 1) / totalFrames) * 50;
+          progressBar.style.width = `${pct}%`;
+          statusText.textContent = `[1/2] コマ抽出中: ${i + 1} / ${totalFrames} コマ`;
+        }
+      } catch (err) {
+        releaseFrames(frames);
+        isExporting = false;
+        exportBtn.disabled = false;
+        cancelExportBtn.style.display = "none";
+        statusText.textContent = "コマ抽出中にエラーが発生しました（メモリ不足の可能性があります）。";
+        return;
+      }
+
+      if (cancelRequested || frames.length === 0) {
+        releaseFrames(frames);
+        isExporting = false;
+        exportBtn.disabled = false;
+        cancelExportBtn.style.display = "none";
+        progressWrap.style.display = "none";
+        statusText.textContent = "書き出しを中止しました。";
+        return;
+      }
+
+      // ===== ステップ2：抽出したコマを正確な時刻（i * 1000/fps）で動画化 =====
       const stream = workCanvas.captureStream(0);
       const videoTrack = stream.getVideoTracks()[0];
       const mimeType = pickMimeType();
@@ -860,30 +888,48 @@
       });
 
       mediaRecorder.start(250);
+      const startTime = performance.now();
 
-      for (let i = 0; i < totalFrames; i++) {
-        if (cancelRequested) break;
+      await new Promise((resolve) => {
+        let lastIndex = -1;
 
-        const targetTime = i / fps;
-        await seekTo(targetTime);
-        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+        function tick() {
+          if (cancelRequested) {
+            resolve();
+            return;
+          }
 
-        if (videoTrack && typeof videoTrack.requestFrame === "function") {
-          videoTrack.requestFrame();
+          const elapsed = performance.now() - startTime;
+          const idx = Math.floor(elapsed / frameDurationMs);
+
+          if (idx >= frames.length) {
+            resolve();
+            return;
+          }
+
+          if (idx > lastIndex) {
+            ctx.drawImage(frames[idx], 0, 0, sw, sh);
+            if (videoTrack && typeof videoTrack.requestFrame === "function") {
+              videoTrack.requestFrame();
+            }
+            lastIndex = idx;
+
+            const pct = 50 + ((idx + 1) / frames.length) * 50;
+            progressBar.style.width = `${pct}%`;
+            statusText.textContent = `[2/2] 動画化中: ${idx + 1} / ${frames.length} コマ (${(elapsed / 1000).toFixed(1)}秒 / ${video.duration.toFixed(1)}秒)`;
+          }
+
+          requestAnimationFrame(tick);
         }
 
-        const pct = ((i + 1) / totalFrames) * 100;
-        progressBar.style.width = `${pct}%`;
-        statusText.textContent = `コマ抽出・結合中: ${i + 1} / ${totalFrames} コマ (${fps}fps)`;
-
-        // 次フレームまでの間隔を待機してタイムスタンプを維持
-        await sleep(frameDurationMs);
-      }
+        requestAnimationFrame(tick);
+      });
 
       if (mediaRecorder && mediaRecorder.state !== "inactive") {
         mediaRecorder.stop();
       }
       await stopPromise;
+      releaseFrames(frames);
 
       isExporting = false;
       exportBtn.disabled = false;
